@@ -1,0 +1,15 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "tally",
+
+  // Only what Tally needs is listed. `supabase config push` leaves everything else as it is.
+  "auth": {
+    "site_url": "https://levyesayandev.github.io/tally/",
+    "additional_redirect_urls": ["https://levyesayandev.github.io/tally/"],
+    "minimum_password_length": 8,
+    "email": {
+      // Supabase's built-in mailer only reaches your own team, so friends could not confirm.
+      "enable_confirmations": false
+    }
+  }
+}

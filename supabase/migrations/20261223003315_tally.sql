@@ -1,5 +1,4 @@
--- Tally database. Paste this whole file into the Supabase SQL editor and run it once.
--- It is safe to run again: tables are kept, functions are replaced.
+-- Tally database: tables, private helpers, and the functions the app calls.
 --
 -- Security model: no table can be read or written directly from the browser.
 -- Everything goes through the functions below, and each one checks who is asking.
@@ -143,7 +142,6 @@ begin
   return new;
 end $$;
 
-drop trigger if exists tally_on_signup on auth.users;
 create trigger tally_on_signup after insert on auth.users
   for each row execute function app.on_signup();
 

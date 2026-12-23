@@ -3,7 +3,7 @@
 name: tally-dev
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     environment: { POSTGRES_PASSWORD: postgres }
     ports: ["127.0.0.1:54322:5432"]
     tmpfs: [/var/lib/postgresql/data]

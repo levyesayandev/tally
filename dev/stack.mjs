@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import http from 'node:http'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -15,8 +15,14 @@ for (let i = 0; ; i++) {
   if (i > 120) throw new Error('The auth server did not start. See: docker logs tally-dev-auth-1')
   await sleep(500)
 }
-execFileSync('docker', ['exec', '-i', 'tally-dev-db-1', 'psql', '-qU', 'postgres', '-v', 'ON_ERROR_STOP=1'],
-  { input: readFileSync(`${here}../supabase/schema.sql`), stdio: ['pipe', 'ignore', 'inherit'], env: { ...process.env, PGOPTIONS: '-c client_min_messages=warning' } })
+const sql = (input, ...args) => execFileSync('docker', ['exec', '-i', '-e', 'PGOPTIONS=-c client_min_messages=warning', 'tally-dev-db-1',
+  'psql', '-qAt', '-U', 'hosted_owner', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', ...args], { input, stdio: ['pipe', 'pipe', 'inherit'] }).toString()
+sql('create schema if not exists dev; create table if not exists dev.applied (name text primary key)')
+const applied = sql('select name from dev.applied').split('\n'), folder = `${here}../supabase/migrations/`
+for (const f of readdirSync(folder).filter(f => f.endsWith('.sql') && !applied.includes(f)).sort()) {
+  sql(`${readFileSync(folder + f)}\ninsert into dev.applied values ('${f}');`, '--single-transaction')
+  console.log(`Applied ${f}`)
+}
 
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url')
 const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ role: 'anon', iss: 'local', exp: 4102444800 })}`

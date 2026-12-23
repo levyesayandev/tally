@@ -18,11 +18,19 @@ The website is static (GitHub Pages). Accounts and data live in a free [Supabase
 ### 1. Database (Supabase)
 
 1. Create a free project at [supabase.com](https://supabase.com/dashboard). Pick a region near you.
-2. Open **SQL Editor**, paste all of [`supabase/schema.sql`](supabase/schema.sql), and press **Run**.
-3. Under **Authentication → Sign In / Providers → Email**, turn **Confirm email** off, and set the minimum password length to 8.
-   Supabase's built-in mailer only delivers to your own team, so with confirmation on, friends could not finish signing up.
-   (To keep it on, connect your own mail server under **Authentication → SMTP**.)
+2. In [`supabase/config.jsonc`](supabase/config.jsonc), set `site_url` and `additional_redirect_urls` to your site's address, usually `https://YOUR-NAME.github.io/REPOSITORY/`.
+3. Connect and set up the project. The project ref is in its dashboard address.
+
+   ```bash
+   npm install
+   npx supabase login
+   npx supabase link --project-ref YOUR-PROJECT-REF
+   npx supabase db push       # creates the tables and functions
+   npx supabase config push   # sign-in settings; shows the changes and asks first
+   ```
 4. Copy the **Project URL** and the **publishable** key (API settings). Never use the secret key here.
+
+Email confirmation is off in these settings, because Supabase's built-in mailer only delivers to your own team and friends could not finish signing up. To turn it on, connect your own mail server first.
 
 ### 2. Website (GitHub Pages)
 
@@ -30,9 +38,8 @@ The website is static (GitHub Pages). Accounts and data live in a free [Supabase
 2. In the repository, **Settings → Pages → Source**: choose **GitHub Actions**.
 3. **Settings → Secrets and variables → Actions → Variables**: add `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY`.
 4. **Actions → Deploy to GitHub Pages → Run workflow**. The address appears when it finishes, usually `https://YOUR-NAME.github.io/REPOSITORY/`.
-5. Back in Supabase, set **Authentication → URL Configuration → Site URL** to that address, and add it under **Redirect URLs** too. Password reset links need this.
 
-Every later push to `main` runs the tests and updates the site.
+Every later push to `main` runs the tests and updates the site. Database changes are separate: add a file with `npx supabase migration new NAME`, then run `npx supabase db push`.
 
 ### Good to know
 
@@ -62,4 +69,4 @@ npm run dev        # http://localhost:5173
 
 ## How it's built
 
-React and TypeScript, built with Vite. Amounts are whole cents everywhere. The browser cannot touch database tables: it calls functions in `supabase/schema.sql`, and each one checks who is asking. Balances are worked out in `src/lib/balances.ts`.
+React and TypeScript, built with Vite. Amounts are whole cents everywhere. The browser cannot touch database tables: it calls functions defined in `supabase/migrations`, and each one checks who is asking. Balances are worked out in `src/lib/balances.ts`.
