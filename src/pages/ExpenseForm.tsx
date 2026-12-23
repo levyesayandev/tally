@@ -1,0 +1,177 @@
+import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Plus, X } from 'lucide-react'
+import { CATEGORIES, guessCategory } from '../lib/categories'
+import { today } from '../lib/dates'
+import { groupBy } from '../lib/groupBy'
+import { allocate, format, parseMoney, toInput } from '../lib/money'
+import { convert } from '../lib/rates'
+import { computeSplit } from '../lib/split'
+import type { Expense, Id, Item, SplitType } from '../lib/types'
+import { useApp } from '../store'
+import { Avatar, CurrencySelect, Empty, Field, Page, useFeedback } from '../ui/ui'
+import { SettleForm } from './Settle'
+
+const TYPES: { id: SplitType; label: string; hint: string }[] = [
+  { id: 'equal', label: 'Equally', hint: 'Untick anyone who isn’t part of this.' },
+  { id: 'exact', label: 'Amounts', hint: 'Enter exactly what each person owes.' },
+  { id: 'percent', label: 'Percent', hint: 'Enter each person’s percentage.' },
+  { id: 'shares', label: 'Shares', hint: 'For example 2 shares for a couple and 1 for a single person.' },
+  { id: 'adjust', label: 'Plus/minus', hint: 'Split equally, then add or take off a little for someone.' },
+  { id: 'items', label: 'By item', hint: 'List what was bought and who had it. Tax and tip are shared in proportion.' },
+]
+
+export function EditExpensePage() {
+  const { id } = useParams(), { state } = useApp(), e = state.expenses.find(x => x.id === id)
+  if (!e || e.deleted_at) return <Page title="Edit" back={true}><Empty title="This expense isn’t available" /></Page>
+  return e.is_payment ? <SettleForm key={e.id} old={e} /> : <ExpenseForm key={e.id} old={e} />
+}
+
+export function ExpenseForm({ old }: { old?: Expense }) {
+  const { me, friends, state, group, person, name, short, call, rates, offline } = useApp(), { attempt } = useFeedback(), navigate = useNavigate()
+  const [params] = useSearchParams()
+  const id = useRef(old?.id ?? crypto.randomUUID()).current
+  const initialGroup = old ? old.group_id : group(params.get('group'))?.id ?? null
+  const [groupId, setGroupId] = useState<Id | null>(initialGroup)
+  const [withFriends, setWithFriends] = useState<Id[]>(() => old ? old.parties.map(p => p.person).filter(p => p !== me.id) : friends.some(f => f.id === params.get('friend')) ? [params.get('friend')!] : [])
+  const [description, setDescription] = useState(old?.description ?? '')
+  const [currency, setCurrency] = useState(old?.currency ?? group(initialGroup)?.currency ?? me.currency)
+  const [amountText, setAmountText] = useState(old ? toInput(old.amount, old.currency) : '')
+  const [cat, setCat] = useState(old?.category ?? null as string | null)
+  const [date, setDate] = useState(old?.date ?? today()), [notes, setNotes] = useState(old?.notes ?? '')
+  const [original, setOriginal] = useState(old?.original_amount ? { amount: old.original_amount, currency: old.original_currency! } : null)
+  const [busy, setBusy] = useState(false), [tried, setTried] = useState(false)
+
+  // People already on the expense stay available even if they have left the group.
+  const people = useMemo(() => {
+    const base = groupId ? group(groupId)?.members ?? [] : [me.id, ...withFriends]
+    const list = [...new Set([...base, ...(old && old.group_id === groupId ? old.parties.map(p => p.person) : [])])]
+    return list.sort((a, b) => Number(b === me.id) - Number(a === me.id))
+  }, [groupId, withFriends, group, me.id, old])
+
+  const oldPayers = old?.parties.filter(p => p.paid > 0) ?? []
+  const [payer, setPayer] = useState<Id | 'many'>(oldPayers.length > 1 ? 'many' : oldPayers[0]?.person ?? me.id)
+  const [paidText, setPaidText] = useState<Record<Id, string>>(() => Object.fromEntries(oldPayers.length > 1 ? oldPayers.map(p => [p.person, toInput(p.paid, old!.currency)]) : []))
+  const [type, setType] = useState<SplitType>(old?.split_type ?? 'equal')
+  const [values, setValues] = useState<Record<Id, string>>(() => old?.split?.values ?? (old?.split_type === 'exact' ? Object.fromEntries(old.parties.filter(p => p.owed).map(p => [p.person, toInput(p.owed, old.currency)])) : {}))
+  const [out, setOut] = useState<Id[]>(() => {
+    if (!old || (old.split_type !== 'equal' && old.split_type !== 'adjust')) return []
+    // Members who joined later must not slip into an old split.
+    return [...new Set([...(old.split?.out ?? []), ...people.filter(p => !old.parties.some(x => x.person === p && (x.owed > 0 || old.split_type === 'adjust')))])]
+  })
+  const [items, setItems] = useState<Item[]>(old?.split?.items ?? [{ name: '', amount: '', people: [] }])
+
+  const amount = parseMoney(amountText, currency) ?? 0
+  const activePayer = payer === 'many' || people.includes(payer) ? payer : me.id
+  const split = computeSplit(type, amount, currency, people, { values, items, out })
+  const category = cat ?? guessCategory(description)
+
+  const paid: Record<Id, number> = {}
+  let payerError = ''
+  if (activePayer === 'many') {
+    for (const p of people) { const v = paidText[p]?.trim() ? parseMoney(paidText[p], currency) : 0; if (v === null || v < 0) payerError = 'One of the paid amounts is not valid.'; else if (v) paid[p] = v }
+    const left = amount - Object.values(paid).reduce((a, b) => a + b, 0)
+    if (!payerError && left) payerError = `Payers: ${format(Math.abs(left), currency)} ${left > 0 ? 'missing' : 'too much'}`
+  } else if (amount) paid[activePayer] = amount
+
+  const problem = !description.trim() ? 'Add a description.' : amount <= 0 ? 'Enter an amount.' : !groupId && !withFriends.length ? 'Choose a group or a friend.' : payerError || split.error || ''
+
+  // One-tap choices for the most common case: two people.
+  const other = people.length === 2 ? people.find(p => p !== me.id) : undefined
+  const quick = other ? [
+    { label: 'You paid, split equally', payer: me.id, full: null }, { label: `${name(other)} owes you all of it`, payer: me.id, full: other },
+    { label: `${name(other)} paid, split equally`, payer: other, full: null }, { label: `You owe ${name(other)} all of it`, payer: other, full: me.id },
+  ] : []
+  const isQuick = (q: typeof quick[number]) => activePayer === q.payer && type === 'equal' && (q.full ? out.length === 1 && !out.includes(q.full) : !out.some(p => people.includes(p)))
+
+  const home = group(groupId)?.currency ?? me.currency
+  const converted = currency !== home && amount > 0 ? convert(amount, currency, home, rates) : null
+  function applyConversion() {
+    if (!converted) return
+    setOriginal(original ?? { amount, currency })
+    if (activePayer === 'many' && !payerError) { const parts = allocate(converted, people.map(p => paid[p] ?? 0)); setPaidText(Object.fromEntries(people.map((p, i) => [p, parts[i] ? toInput(parts[i], home) : '']))) }
+    if (split.owed && ['exact', 'adjust', 'items'].includes(type)) {
+      const parts = allocate(converted, people.map(p => split.owed[p] ?? 0))
+      setValues(Object.fromEntries(people.map((p, i) => [p, parts[i] ? toInput(parts[i], home) : '']))); setType('exact')
+    }
+    setAmountText(toInput(converted, home)); setCurrency(home)
+  }
+
+  function changeType(t: SplitType) {
+    if (t === type) return
+    setValues(t === 'shares' ? Object.fromEntries(people.map(p => [p, '1'])) : {})
+    setType(t); setOut([])
+    if (t === 'items') setItems([{ name: '', amount: '', people }])
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault(); setTried(true)
+    if (problem || !split.owed) return
+    setBusy(true)
+    const owed = split.owed, involved = people.filter(p => paid[p] || owed[p] || (type === 'adjust' && !out.includes(p)))
+    const ok = await attempt(() => call('save_expense', { p: {
+      id, group_id: groupId, description, amount, currency, category, date, notes, is_payment: false, split_type: type,
+      split: type === 'percent' || type === 'shares' ? { values } : type === 'adjust' ? { values, out } : type === 'items' ? { items: items.filter(i => i.amount.trim()) } : null,
+      original_amount: original?.amount ?? null, original_currency: original?.currency ?? null,
+      parties: involved.map(p => ({ person: p, paid: paid[p] ?? 0, owed: owed[p] ?? 0 })),
+    } }), old ? 'Saved' : 'Expense added')
+    if (ok) { if (history.state?.idx > 0) navigate(-1); else navigate(groupId ? `/groups/${groupId}` : '/groups') } else setBusy(false)
+  }
+
+  const net = split.owed && !payerError ? (paid[me.id] ?? 0) - (split.owed[me.id] ?? 0) : 0
+  const setItem = (i: number, change: Partial<Item>) => setItems(items.map((x, k) => k === i ? { ...x, ...change } : x))
+  const toggle = (list: Id[], p: Id) => list.includes(p) ? list.filter(x => x !== p) : [...list, p]
+
+  return <Page title={old ? 'Edit expense' : 'Add an expense'} back={true}><form onSubmit={submit} className="stack form" noValidate>
+    <Field label="With" id="where"><select id="where" value={groupId ?? ''} onChange={e => {
+      const g = e.target.value || null; setGroupId(g); setOut([]); if (type !== 'equal') { setValues({}); setType('equal') }
+      if (!old && !amountText) setCurrency(group(g)?.currency ?? me.currency)
+    }}><option value="">Friends, outside any group</option>{state.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+    {!groupId && (friends.length ? <div className="chips" role="group" aria-label="Friends">{friends.map(f => <button type="button" key={f.id} className="chip" aria-pressed={withFriends.includes(f.id)} onClick={() => setWithFriends(toggle(withFriends, f.id))}><Avatar person={f} size={24} />{f.name}</button>)}</div>
+      : <p className="notice">Add a friend or a group first, so there’s someone to split with.</p>)}
+
+    <Field label="Description" id="desc"><input id="desc" autoFocus={!old} maxLength={200} placeholder="Dinner, taxi, rent" value={description} onChange={e => setDescription(e.target.value)} /></Field>
+    <div className="amount-row">
+      <Field label="Amount" id="amount"><input id="amount" className="big" inputMode="decimal" autoComplete="off" placeholder="0.00" value={amountText} onChange={e => { setAmountText(e.target.value); setOriginal(null) }} onBlur={() => { if (amount && /\d\s*[+-]/.test(amountText)) setAmountText(toInput(amount, currency)) }} /></Field>
+      <Field label="Currency" id="cur"><CurrencySelect id="cur" compact value={currency} onChange={c => { setCurrency(c); setOriginal(null) }} /></Field>
+    </div>
+    {converted ? <button type="button" className="link" onClick={applyConversion}>Convert to {home} (about {format(converted, home)} today)</button> : null}
+    {original && <p className="muted small">Converted from {format(original.amount, original.currency)}</p>}
+
+    {quick.length > 0 && <div className="quick" role="group" aria-label="Common splits">{quick.map(q => <button type="button" key={q.label} aria-pressed={isQuick(q)} onClick={() => { setPayer(q.payer); setType('equal'); setValues({}); setOut(q.full ? people.filter(p => p !== q.full) : []) }}>{q.label}</button>)}</div>}
+
+    <Field label="Paid by" id="payer"><select id="payer" value={activePayer} onChange={e => setPayer(e.target.value)}>{people.map(p => <option key={p} value={p}>{name(p)}</option>)}{people.length > 1 && <option value="many">More than one person</option>}</select></Field>
+    {activePayer === 'many' && <ul className="split">{people.map(p => <li key={p}><Avatar person={person(p)} size={30} /><span className="grow clip">{name(p)}</span><input aria-label={`Paid by ${name(p)}`} inputMode="decimal" placeholder="0.00" value={paidText[p] ?? ''} onChange={e => setPaidText({ ...paidText, [p]: e.target.value })} /></li>)}</ul>}
+
+    <Field label="Split" hint={TYPES.find(t => t.id === type)!.hint}><div className="segments six" role="group" aria-label="How to split">{TYPES.map(t => <button type="button" key={t.id} aria-pressed={type === t.id} onClick={() => changeType(t.id)}>{t.label}</button>)}</div></Field>
+
+    {type === 'items' ? <div className="stack">
+      {items.map((item, i) => <div className="item-card" key={i}>
+        <div className="row"><input aria-label="Item" placeholder="Item" value={item.name} onChange={e => setItem(i, { name: e.target.value })} /><input className="short" aria-label="Price" inputMode="decimal" placeholder="0.00" value={item.amount} onChange={e => setItem(i, { amount: e.target.value })} />
+          <button type="button" className="icon-btn" aria-label="Remove item" disabled={items.length < 2} onClick={() => setItems(items.filter((_, k) => k !== i))}><X /></button></div>
+        <div className="chips">{people.map(p => <button type="button" key={p} className="chip mini" aria-pressed={item.people.includes(p)} onClick={() => setItem(i, { people: toggle(item.people, p) })}>{short(p)}</button>)}</div></div>)}
+      <button type="button" className="btn" onClick={() => setItems([...items, { name: '', amount: '', people }])}><Plus size={18} /> Add item</button></div> : null}
+
+    <ul className="split">{people.map(p => {
+      const included = !out.includes(p), checkbox = type === 'equal' || type === 'adjust'
+      return <li key={p}>
+        {checkbox ? <label className="grow row"><input type="checkbox" checked={included} onChange={() => setOut(toggle(out, p))} /><Avatar person={person(p)} size={30} /><span className="clip">{name(p)}</span></label>
+          : <span className="grow row"><Avatar person={person(p)} size={30} /><span className="clip">{name(p)}</span></span>}
+        {type !== 'exact' && <span className="muted">{split.owed?.[p] ? format(split.owed[p], currency) : included && amount ? '' : '–'}</span>}
+        {type !== 'equal' && type !== 'items' && included && <span className="suffix"><input aria-label={`${TYPES.find(t => t.id === type)!.label} for ${name(p)}`} inputMode={type === 'adjust' ? 'text' : 'decimal'} placeholder={type === 'shares' || type === 'percent' ? '0' : '0.00'} value={values[p] ?? ''} onChange={e => setValues({ ...values, [p]: e.target.value })} />{type === 'percent' && '%'}</span>}
+      </li>
+    })}</ul>
+    {split.note && <p className="muted small">{split.note}</p>}
+
+    <div className="two">
+      <Field label="Category" id="cat"><select id="cat" value={category} onChange={e => setCat(e.target.value)}>{[...groupBy(CATEGORIES, c => c.section)].map(([s, list]) => <optgroup key={s} label={s}>{list.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</optgroup>)}</select></Field>
+      <Field label="Date" id="date"><input id="date" type="date" required value={date} onChange={e => e.target.value && setDate(e.target.value)} /></Field>
+    </div>
+    <Field label="Notes (optional)" id="notes"><textarea id="notes" rows={2} maxLength={5000} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
+
+    <div className="submit-bar">
+      <p role="status" className={problem && (tried || amount > 0 && description) ? 'error' : 'muted'}>{problem ? (tried || (amount > 0 && description) ? problem : '') : net ? <>You {net > 0 ? 'get back' : 'owe'} <b className={net > 0 ? 'pos' : 'neg'}>{format(Math.abs(net), currency)}</b></> : 'This doesn’t change your balance.'}</p>
+      <button className="btn primary" disabled={busy || offline}>{offline ? 'You’re offline' : busy ? 'Saving…' : 'Save'}</button>
+    </div>
+  </form></Page>
+}

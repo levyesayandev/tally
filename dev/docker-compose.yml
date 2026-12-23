@@ -1,0 +1,41 @@
+# A tiny local stand-in for Supabase: Postgres + Supabase Auth + PostgREST.
+# Start it with `npm run db:start`. The secrets here are for local use only.
+name: tally-dev
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: postgres }
+    ports: ["127.0.0.1:54322:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    volumes: ["./init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck: { test: "pg_isready -U postgres -h 127.0.0.1", interval: 1s, retries: 40 }
+  auth:
+    image: supabase/gotrue:v2.200.0
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+    ports: ["127.0.0.1:54323:9999"]
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://localhost:54321/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:postgres@db:5432/postgres
+      GOTRUE_SITE_URL: http://localhost:5173
+      GOTRUE_URI_ALLOW_LIST: "http://localhost:*/**"
+      GOTRUE_JWT_SECRET: local-development-secret-with-at-least-32-characters
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "1000"
+  rest:
+    image: postgrest/postgrest:v16.8
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+    ports: ["127.0.0.1:54324:3000"]
+    environment:
+      PGRST_DB_URI: postgres://authenticator:postgres@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: local-development-secret-with-at-least-32-characters

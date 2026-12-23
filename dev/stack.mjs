@@ -1,0 +1,40 @@
+// Starts the local backend and a small gateway on :54321 that looks like a Supabase URL.
+import { execFileSync } from 'node:child_process'
+import { createHmac } from 'node:crypto'
+import http from 'node:http'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const here = fileURLToPath(new URL('.', import.meta.url))
+const compose = (...a) => execFileSync('docker', ['compose', '-f', `${here}docker-compose.yml`, ...a], { stdio: ['pipe', 'inherit', 'inherit'] })
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+compose('up', '-d')
+for (let i = 0; ; i++) {
+  if (await fetch('http://127.0.0.1:54323/health').then(r => r.ok, () => false)) break
+  if (i > 120) throw new Error('The auth server did not start. See: docker logs tally-dev-auth-1')
+  await sleep(500)
+}
+execFileSync('docker', ['exec', '-i', 'tally-dev-db-1', 'psql', '-qU', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+  { input: readFileSync(`${here}../supabase/schema.sql`), stdio: ['pipe', 'ignore', 'inherit'], env: { ...process.env, PGOPTIONS: '-c client_min_messages=warning' } })
+
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url')
+const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ role: 'anon', iss: 'local', exp: 4102444800 })}`
+const key = `${body}.${createHmac('sha256', 'local-development-secret-with-at-least-32-characters').update(body).digest('base64url')}`
+
+const routes = { '/auth/v1': 54323, '/rest/v1': 54324 }
+http.createServer((req, res) => {
+  const cors = {
+    'access-control-allow-origin': '*', 'access-control-allow-methods': '*',
+    'access-control-allow-headers': req.headers['access-control-request-headers'] ?? '*', 'access-control-expose-headers': '*',
+  }
+  if (req.method === 'OPTIONS') return res.writeHead(204, cors).end()
+  const prefix = Object.keys(routes).find(p => req.url.startsWith(p))
+  if (!prefix) return res.writeHead(404, cors).end()
+  const up = http.request({ host: '127.0.0.1', port: routes[prefix], method: req.method, path: req.url.slice(prefix.length) || '/', headers: req.headers }, r => {
+    const headers = Object.fromEntries(Object.entries(r.headers).filter(([k]) => !k.startsWith('access-control')))
+    res.writeHead(r.statusCode, { ...headers, ...cors }); r.pipe(res)
+  })
+  up.on('error', () => res.writeHead(502, cors).end('{"message":"Local backend is not running"}'))
+  req.pipe(up)
+}).listen(54321, '127.0.0.1', () => console.log(`Local backend ready.\nVITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_KEY=${key}`))

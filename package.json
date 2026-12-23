@@ -1,0 +1,33 @@
+{
+  "name": "tally",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run --dir src",
+    "test:db": "node scripts/test-db.mjs",
+    "db:start": "node dev/stack.mjs",
+    "db:seed": "node scripts/seed.mjs",
+    "db:stop": "docker compose -f dev/docker-compose.yml down"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@supabase/supabase-js": "^2.121.0",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.95.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
