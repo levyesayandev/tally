@@ -11,5 +11,8 @@
       // Supabase's built-in mailer only reaches your own team, so friends could not confirm.
       "enable_confirmations": false
     }
-  }
+  },
+
+  // Reads receipt photos. Only signed-in people can call it. Its key is a secret set in the dashboard, not here.
+  "functions": { "read-receipt": { "verify_jwt": true } }
 }

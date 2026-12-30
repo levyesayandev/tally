@@ -1,9 +1,10 @@
 // Starts the local backend and a small gateway on :54321 that looks like a Supabase URL.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import http from 'node:http'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { fakeGemini } from './fake-gemini.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const compose = (...a) => execFileSync('docker', ['compose', '-f', `${here}docker-compose.yml`, ...a], { stdio: ['pipe', 'inherit', 'inherit'] })
@@ -28,7 +29,18 @@ const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url')
 const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ role: 'anon', iss: 'local', exp: 4102444800 })}`
 const key = `${body}.${createHmac('sha256', 'local-development-secret-with-at-least-32-characters').update(body).digest('base64url')}`
 
-const routes = { '/auth/v1': 54323, '/rest/v1': 54324 }
+// The receipt function runs in Deno, as it does at Supabase. Without a key of your own it talks to a stand-in for Gemini.
+const secrets = `${here}../supabase/functions/.env`, real = existsSync(secrets)
+if (!real) fakeGemini(54326)
+const fn = spawn('deno', ['run', '--no-prompt', '--allow-net', '--allow-env', ...real ? [`--env-file=${secrets}`] : [], `${here}../supabase/functions/read-receipt/index.ts`], {
+  stdio: ['ignore', 'inherit', 'inherit'],
+  env: { ...process.env, DENO_SERVE_ADDRESS: 'tcp:127.0.0.1:54325', SUPABASE_URL: 'http://127.0.0.1:54321', ...real ? {} : { GEMINI_API_KEY: 'local', GEMINI_URL: 'http://127.0.0.1:54326' } },
+})
+fn.on('error', () => console.log('Deno is not installed, so scanning receipts is off. Everything else works.'))
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit())
+process.on('exit', () => fn.kill())
+
+const routes = { '/functions/v1/read-receipt': 54325, '/auth/v1': 54323, '/rest/v1': 54324 }
 http.createServer((req, res) => {
   const cors = {
     'access-control-allow-origin': '*', 'access-control-allow-methods': '*',
@@ -43,4 +55,4 @@ http.createServer((req, res) => {
   })
   up.on('error', () => res.writeHead(502, cors).end('{"message":"Local backend is not running"}'))
   req.pipe(up)
-}).listen(54321, '127.0.0.1', () => console.log(`Local backend ready.\nVITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_KEY=${key}`))
+}).listen(54321, '127.0.0.1', () => console.log(`Local backend ready. Receipts are read by ${real ? 'Gemini, with your key' : 'a stand-in that always gives the same answer'}.\nVITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_KEY=${key}`))

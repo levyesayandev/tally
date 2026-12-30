@@ -1,14 +1,17 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ChevronDown, Plus, X } from 'lucide-react'
+import { ChevronDown, Plus, TriangleAlert, X } from 'lucide-react'
 import { CATEGORIES, category as byCategory, guessCategory } from '../lib/categories'
 import { today } from '../lib/dates'
 import { groupBy } from '../lib/groupBy'
 import { allocate, format, parseMoney, toInput } from '../lib/money'
 import { convert } from '../lib/rates'
+import { portions, receiptSum, separate, type Extra, type Receipt } from '../lib/receipt'
 import { computeSplit } from '../lib/split'
 import type { Expense, Id, Item, SplitType } from '../lib/types'
+import type { Spoken } from '../lib/voice'
 import { useApp } from '../store'
+import { ScanButton, VoiceButton } from '../ui/Capture'
 import { Avatar, CategoryTile, CurrencySelect, Empty, Field, Modal, Page, useFeedback } from '../ui/ui'
 import { SettleForm } from './Settle'
 
@@ -62,6 +65,9 @@ export function ExpenseForm({ old }: { old?: Expense }) {
   })
   const [items, setItems] = useState<Item[]>(old?.split?.items ?? [{ name: '', amount: '', people: [] }])
 
+  const [extras, setExtras] = useState<Extra[] | null>(null) // set once a receipt has been read
+  const [unsure, setUnsure] = useState('')
+
   const amount = parseMoney(amountText, currency) ?? 0
   const activePayer = payer === 'many' || people.includes(payer) ? payer : me.id
   const split = computeSplit(type, amount, currency, people, { values, items, out })
@@ -95,7 +101,7 @@ export function ExpenseForm({ old }: { old?: Expense }) {
       const parts = allocate(converted, people.map(p => split.owed[p] ?? 0))
       setValues(Object.fromEntries(people.map((p, i) => [p, parts[i] ? toInput(parts[i], home) : '']))); setType('exact')
     }
-    setAmountText(toInput(converted, home)); setCurrency(home)
+    setAmountText(toInput(converted, home)); setCurrency(home); setExtras(null)
   }
 
   function changeType(t: SplitType) {
@@ -104,6 +110,34 @@ export function ExpenseForm({ old }: { old?: Expense }) {
     setType(t); setOut([])
     if (t === 'items') setItems([{ name: '', amount: '', people }])
   }
+
+  function fromVoice(s: Spoken) {
+    const g = group(s.group ?? groupId), named = [...new Set([...s.people, ...[s.payer, s.full].filter((p): p is Id => Boolean(p) && p !== me.id)])]
+    // Someone from outside the group was named: then it isn't this group's expense, unless the group was named too.
+    const target = g && (s.group || named.every(p => g.members.includes(p))) ? g : undefined, members = target?.members ?? [me.id, ...named]
+    setGroupId(target?.id ?? null)
+    if (!target && named.length) setWithFriends(named)
+    const missing = named.filter(p => !members.includes(p))
+    setUnsure([s.unclear.length ? `I’m not sure who “${s.unclear.join('” and “')}” is. Choose them below.` : '', missing.length ? `${missing.map(name).join(' and ')} isn’t in ${target!.name}.` : '', s.amount ? '' : 'I didn’t catch the amount.'].filter(Boolean).join(' '))
+    setCurrency(s.currency ?? target?.currency ?? (groupId && !target ? me.currency : currency)); setOriginal(null)
+    if (s.amount) setAmountText(s.amount)
+    if (s.description) { setDescription(s.description); setCat(null) }
+    if (s.date) setDate(s.date)
+    setPayer(s.payer && members.includes(s.payer) ? s.payer : me.id)
+    setType('equal'); setValues({}); setExtras(null)
+    const sharing = s.full ? [s.full] : s.people.length ? [me.id, ...named] : members
+    setOut(members.filter(p => !sharing.includes(p)))
+  }
+
+  function fromReceipt(r: Receipt) {
+    setCurrency(r.currency); setAmountText(toInput(r.total, r.currency)); setOriginal(null)
+    if (r.description && !description.trim()) setDescription(r.description)
+    if (r.date) setDate(r.date)
+    if (activePayer === 'many') { setPayer(me.id); setPaidText({}) }
+    setType('items'); setValues({}); setOut([]); setItems(r.items); setExtras(r.extras); setUnsure(''); setOpen(true)
+  }
+  const unmarked = items.filter(i => i.amount.trim() && !i.people.some(p => people.includes(p))).length
+  const gap = extras && type === 'items' ? amount - receiptSum(items, extras, currency) : 0
 
   async function submit(e: FormEvent) {
     e.preventDefault(); setTried(true)
@@ -130,8 +164,10 @@ export function ExpenseForm({ old }: { old?: Expense }) {
   const toggle = (list: Id[], p: Id) => list.includes(p) ? list.filter(x => x !== p) : [...list, p]
 
   return <Page title={old ? 'Edit expense' : 'Add an expense'} back={true}><form onSubmit={submit} className="stack form" noValidate>
+    <div className="capture">{!old && <VoiceButton currency={currency} onFill={fromVoice} />}<ScanButton currency={currency} onRead={fromReceipt} /></div>
+    {unsure && <p className="notice" role="status">{unsure}</p>}
     <Field label="With" id="where"><select id="where" value={groupId ?? ''} onChange={e => {
-      const g = e.target.value || null; setGroupId(g); setOut([]); if (type !== 'equal') { setValues({}); setType('equal') }
+      const g = e.target.value || null; setGroupId(g); setOut([]); if (type === 'items') setItems(items.map(i => ({ ...i, people: [] }))); else if (type !== 'equal') { setValues({}); setType('equal') }
       if (!old && !amountText) setCurrency(group(g)?.currency ?? me.currency)
     }}><option value="">Friends, outside any group</option>{state.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
     {!groupId && (friends.length ? <div className="chips" role="group" aria-label="Friends">{friends.map(f => <button type="button" key={f.id} className="chip" aria-pressed={withFriends.includes(f.id)} onClick={() => setWithFriends(toggle(withFriends, f.id))}><Avatar person={f} size={24} />{f.name}</button>)}</div>
@@ -156,11 +192,16 @@ export function ExpenseForm({ old }: { old?: Expense }) {
     <Field label="Split" hint={TYPES.find(t => t.id === type)!.hint}><div className="segments six" role="group" aria-label="How to split">{TYPES.map(t => <button type="button" key={t.id} aria-pressed={type === t.id} onClick={() => changeType(t.id)}>{t.label}</button>)}</div></Field>
 
     {type === 'items' ? <div className="stack">
+      {extras && unmarked > 0 && people.length > 1 && <div className="notice row"><span className="grow">{unmarked === 1 ? '1 item' : `${unmarked} items`} left to mark</span><button type="button" className="link" onClick={() => setItems(items.map(i => i.people.some(p => people.includes(p)) ? i : { ...i, people }))}>Everyone shares {unmarked === 1 ? 'it' : 'them'}</button></div>}
       {items.map((item, i) => <div className="item-card" key={i}>
         <div className="row"><input aria-label="Item" placeholder="Item" value={item.name} onChange={e => setItem(i, { name: e.target.value })} /><input className="short" aria-label="Price" inputMode="decimal" placeholder="0.00" value={item.amount} onChange={e => setItem(i, { amount: e.target.value })} />
           <button type="button" className="icon-btn" aria-label="Remove item" disabled={items.length < 2} onClick={() => setItems(items.filter((_, k) => k !== i))}><X /></button></div>
-        <div className="chips">{people.map(p => <button type="button" key={p} className="chip mini" aria-pressed={item.people.includes(p)} onClick={() => setItem(i, { people: toggle(item.people, p) })}>{short(p)}</button>)}</div></div>)}
-      <button type="button" className="btn" onClick={() => setItems([...items, { name: '', amount: '', people }])}><Plus size={18} /> Add item</button></div> : null}
+        <div className="chips">{people.map(p => <button type="button" key={p} className="chip mini" aria-pressed={item.people.includes(p)} onClick={() => setItem(i, { people: toggle(item.people, p) })}>{short(p)}</button>)}
+          {people.length > 2 && <button type="button" className="chip mini" aria-pressed={people.every(p => item.people.includes(p))} onClick={() => setItem(i, { people: people.every(p => item.people.includes(p)) ? [] : people })}>Everyone</button>}
+          {portions(item) > 1 && separate(item, currency).length > 1 && <button type="button" className="link small" onClick={() => setItems(items.flatMap((x, k) => k === i ? separate(x, currency) : [x]))}>Separate the {portions(item)}</button>}</div></div>)}
+      <button type="button" className="btn" onClick={() => setItems([...items, { name: '', amount: '', people }])}><Plus size={18} /> Add item</button>
+      {extras && <dl className="facts sums"><div><dt>Items</dt><dd>{format(receiptSum(items, [], currency), currency)}</dd></div>{extras.map((x, i) => <div key={i}><dt>{x.name}</dt><dd>{x.amount < 0 ? '−' : ''}{format(Math.abs(x.amount), currency)}</dd></div>)}<div><dt>Total</dt><dd>{format(amount, currency)}</dd></div></dl>}
+      {gap !== 0 && <p className="notice warn row"><TriangleAlert size={20} aria-hidden /><span>The items and fees come to {format(amount - gap, currency)}, not {format(amount, currency)}. Check the prices against the receipt. If you leave it, the {format(Math.abs(gap), currency)} difference is shared in proportion.</span></p>}</div> : null}
 
     <ul className="split">{people.map(p => {
       const included = !out.includes(p), checkbox = type === 'equal' || type === 'adjust'

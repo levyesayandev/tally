@@ -8,7 +8,7 @@ const c = (section: string, id: string, label: string, icon: LucideIcon, words =
 
 export const CATEGORIES: Category[] = [
   c('General', 'general', 'General', Receipt),
-  c('Food and drink', 'dining', 'Dining out', UtensilsCrossed, 'dinner supper lunch breakfast brunch restaurant cafe coffee pizza sushi burger food mcdonalds kfc bakery kebab snack'),
+  c('Food and drink', 'dining', 'Dining out', UtensilsCrossed, 'dinner supper lunch breakfast brunch restaurant cafe coffee pizza sushi burger food mcdonalds kfc bakery kebab snack trattoria pizzeria osteria bistro tavern steakhouse diner grill'),
   c('Food and drink', 'groceries', 'Groceries', ShoppingCart, 'groceries grocery supermarket market carrefour lidl aldi walmart tesco costco'),
   c('Food and drink', 'liquor', 'Drinks', Wine, 'beer wine bar pub drinks cocktails whiskey vodka alcohol liquor'),
   c('Entertainment', 'entertainment', 'Entertainment', Ticket, 'ticket tickets concert museum party club event theatre theater festival tour'),

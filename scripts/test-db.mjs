@@ -34,7 +34,7 @@ test('signing up creates a person with the right name', async () => {
 
 test('tables are closed, signed in or not', async () => {
   const a = await user('Ann')
-  const tables = { people: 'id', friendships: 'person_id', groups: 'id', group_members: 'person_id', expenses: 'id', expense_parties: 'person_id', comments: 'id', activity: 'actor_id' }
+  const tables = { people: 'id', friendships: 'person_id', groups: 'id', group_members: 'person_id', expenses: 'id', expense_parties: 'person_id', comments: 'id', activity: 'actor_id', receipt_reads: 'person_id' }
   for (const c of [a.c, client()]) for (const [t, col] of Object.entries(tables)) {
     for (const q of [c.from(t).select(col), c.from(t).insert({ [col]: uuid() }), c.from(t).update({ [col]: uuid() }).neq(col, uuid()), c.from(t).delete().neq(col, uuid())])
       assert.match((await q).error?.message ?? 'no error', /permission denied/, t)
@@ -43,7 +43,7 @@ test('tables are closed, signed in or not', async () => {
 
 test('signed-out visitors can only preview invites', async () => {
   const anon = client()
-  for (const [fn, args] of [['get_state', {}], ['latest_change', {}], ['save_expense', { p: {} }], ['delete_account', {}], ['accept_invite', { p_token: uuid() }]])
+  for (const [fn, args] of [['get_state', {}], ['latest_change', {}], ['save_expense', { p: {} }], ['delete_account', {}], ['use_receipt_read', {}], ['accept_invite', { p_token: uuid() }]])
     assert.match((await anon.rpc(fn, args)).error.message, /permission denied/, fn)
   assert.equal((await anon.rpc('preview_invite', { p_token: uuid() })).data, null)
   const a = await user('Ann')
@@ -203,6 +203,31 @@ test('deleting an account keeps the shared history for others', async () => {
   const s = await a.state(), p = s.people.find(x => x.id === b.id)
   assert.equal(p.registered, false); assert.equal(p.email, null); assert.equal(s.expenses.length, 1); assert.equal(s.comments.length, 1)
   assert.ok((await b.c.rpc('get_state')).error, 'the old session no longer works')
+})
+
+// A tiny JPEG start. The stand-in for Gemini looks for a word at the end of it.
+const photo = (word = '') => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70]), Buffer.from(word)]).toString('base64')
+const scan = async (c, body) => { const { data, error } = await c.functions.invoke('read-receipt', { body }); return error ? [error.context.status, (await error.context.json()).error] : [200, data] }
+
+test('receipts: read for signed-in people only, with clear errors', async () => {
+  const a = await user('Ann')
+  const [status, data] = await scan(a.c, { image: photo() })
+  assert.equal(status, 200); assert.equal(data.items.length, 5); assert.equal(data.total, 65.45)
+  assert.equal((await scan(client(), { image: photo() }))[0], 401)
+  for (const [body, want, pattern] of [[{ image: photo('CAT') }, 422, /look like a receipt/], [{ image: photo('BUSY') }, 429, /busy or used up/], [{ image: photo('CUT') }, 502, /sharper photo/],
+    [{ image: 'hello' }, 400, /Send a photo/], [{}, 400, /Send a photo/], [{ image: '/9j/' + 'A'.repeat(4_100_000) }, 413, /too large/]]) {
+    const [s, message] = await scan(a.c, body); assert.equal(s, want, message); assert.match(message, pattern)
+  }
+  const forged = await fetch(`${url}/functions/v1/read-receipt`, { method: 'POST', headers: { apikey: env.VITE_SUPABASE_KEY, authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYXV0aGVudGljYXRlZCJ9.x' }, body: JSON.stringify({ image: photo() }) })
+  assert.equal(forged.status, 401)
+})
+
+test('receipts: a daily limit for each person', async () => {
+  const [a, b] = await Promise.all([user('Ann'), user('Bob')])
+  const tries = await Promise.all(Array.from({ length: 27 }, () => a.c.rpc('use_receipt_read')))
+  assert.equal(tries.filter(t => t.error).length, 2); assert.match(tries.find(t => t.error).error.message, /a lot of receipts today/)
+  assert.deepEqual((await scan(a.c, { image: photo() }))[0], 429)
+  assert.equal((await b.c.rpc('use_receipt_read')).error, null)
 })
 
 const results = await Promise.all(tests.map(([name, fn]) => fn().then(() => [name], e => [name, e])))
