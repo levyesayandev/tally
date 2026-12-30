@@ -25,6 +25,10 @@ export function format(amount: number, currency: string): string {
   return f.format(amount / 10 ** decimals(currency))
 }
 
+/** Short form for chart axes: $1.2K. */
+export const compact = (amount: number, currency: string) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', notation: 'compact', minimumFractionDigits: 0, maximumFractionDigits: 1 }).format(amount / 10 ** decimals(currency))
+
 /** Plain number for input fields: 1050 USD → "10.50". */
 export const toInput = (amount: number, currency: string) => (amount / 10 ** decimals(currency)).toFixed(decimals(currency))
 

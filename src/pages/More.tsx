@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChartColumn, Download } from 'lucide-react'
+import { Download } from 'lucide-react'
 import { category } from '../lib/categories'
 import { download, toCsv } from '../lib/csv'
-import { ago } from '../lib/dates'
+import { ago, dayLabel } from '../lib/dates'
+import { groupBy } from '../lib/groupBy'
 import { format, toInput } from '../lib/money'
 import { supabase } from '../lib/supabase'
 import type { Activity } from '../lib/types'
@@ -51,7 +52,7 @@ export function ActivityPage() {
   const expenses = useMemo(() => new Map(state.expenses.map(e => [e.id, e])), [state.expenses])
   return <Page title="Activity">
     {!state.activity.length && <Empty title="Nothing has happened yet"><p>Changes by you and your friends will show up here.</p></Empty>}
-    <ul className="list">{state.activity.map(a => {
+    {[...groupBy(state.activity, a => dayLabel(a.created_at))].map(([day, list]) => <section key={day}><h3 className="month">{day}</h3><ul className="list">{list.map(a => {
       const e = a.expense_id ? expenses.get(a.expense_id) : undefined, to = e ? `/expenses/${e.id}` : group(a.group_id) ? `/groups/${a.group_id}` : null
       const mine = e?.parties.find(p => p.person === state.me), net = (mine?.paid ?? 0) - (mine?.owed ?? 0)
       const inner = <><Avatar person={person(a.actor_id)} /><span className="grow"><span>{describe(a, name)}</span>
@@ -61,7 +62,7 @@ export function ActivityPage() {
       return <li key={a.id} className="row">{to ? <Link className="item grow" to={to}>{inner}</Link> : <div className="item static grow">{inner}</div>}
         {a.kind === 'expense_deleted' && e?.deleted_at && <button className="btn small-btn" onClick={() => attempt(() => call('restore_expense', { p_expense: e.id }), 'Restored')}>Restore</button>}
         {deletedGroup && <button className="btn small-btn" onClick={() => attempt(() => call('restore_group', { p_group: a.group_id }), 'Group restored')}>Restore</button>}</li>
-    })}</ul>
+    })}</ul></section>)}
   </Page>
 }
 
@@ -72,14 +73,14 @@ export function SearchPage() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const index = useMemo(() => ledger.expenses.map(e => ({ e, text: [e.is_payment ? 'payment' : e.description, e.notes, e.is_payment ? '' : category(e.category).label, group(e.group_id)?.name, toInput(e.amount, e.currency), e.currency, e.date,
     ...e.parties.map(p => person(p.person)?.name), ...state.comments.filter(c => c.expense_id === e.id).map(c => c.body)].join(' ').toLowerCase() })), [ledger, group, person, state.comments])
-  const hits = words.length ? index.filter(x => words.every(w => x.text.includes(w))).map(x => x.e) : []
-  return <Page title="Search" back={true}><input type="search" autoFocus aria-label="Search expenses" placeholder="Description, person, group, amount" value={q} onChange={e => setQ(e.target.value)} />
-    {words.length > 0 && <p className="muted small" role="status">{hits.length} {hits.length === 1 ? 'result' : 'results'}</p>}<ExpenseList expenses={hits} showGroup /></Page>
+  const hits = words.length ? index.filter(x => words.every(w => x.text.includes(w))).map(x => x.e) : ledger.expenses
+  return <Page title="All expenses" back={true}><input type="search" autoFocus aria-label="Search expenses" placeholder="Description, person, group, amount" value={q} onChange={e => setQ(e.target.value)} />
+    <p className="muted small" role="status">{hits.length} {words.length ? hits.length === 1 ? 'result' : 'results' : hits.length === 1 ? 'expense or payment' : 'expenses and payments'}</p><ExpenseList expenses={hits} showGroup /></Page>
 }
 
-export function ChartsPage() {
+export function InsightsPage() {
   const { ledger, state } = useApp()
-  return <Page title="Your spending" back="/account"><Insights expenses={ledger.expenses.filter(e => e.parties.some(p => p.person === state.me))} /></Page>
+  return <Page title="Insights"><Insights expenses={ledger.expenses.filter(e => e.parties.some(p => p.person === state.me))} /></Page>
 }
 
 // ───────── account ─────────
@@ -88,20 +89,19 @@ export function AccountPage() {
   const { me, state, ledger, name, group, call } = useApp(), { signOut } = useAuth(), { attempt, confirm, toast } = useFeedback()
   const [form, setForm] = useState({ name: me.name, currency: me.currency }), [password, setPassword] = useState('')
   const people = [me.id, ...new Set(ledger.expenses.flatMap(e => e.parties.map(p => p.person)).filter(p => p !== me.id))]
-  return <Page title="Account">
-    <Link to="/charts" className="btn wide"><ChartColumn size={18} /> Your spending in charts</Link>
-    <form className="stack form" onSubmit={e => { e.preventDefault(); attempt(() => call('update_profile', { p_name: form.name, p_currency: form.currency }), 'Saved') }}>
+  return <Page title="Account" back="/groups">
+    <form className="card stack form" onSubmit={e => { e.preventDefault(); attempt(() => call('update_profile', { p_name: form.name, p_currency: form.currency }), 'Saved') }}>
       <Field label="Name" id="aname"><input id="aname" required maxLength={80} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
       <Field label="Email"><p>{me.email}</p></Field>
       <Field label="Default currency" id="acur" hint="Used for new expenses outside groups and for estimated totals."><CurrencySelect id="acur" value={form.currency} onChange={currency => setForm({ ...form, currency })} /></Field>
       <button className="btn primary" disabled={!form.name.trim() || (form.name === me.name && form.currency === me.currency)}>Save changes</button>
     </form>
-    <form className="stack form" onSubmit={async e => { e.preventDefault(); if (await attempt(async () => { const { error } = await supabase.auth.updateUser({ password }); if (error) throw error }, 'Password changed')) setPassword('') }}>
+    <form className="card stack form" onSubmit={async e => { e.preventDefault(); if (await attempt(async () => { const { error } = await supabase.auth.updateUser({ password }); if (error) throw error }, 'Password changed')) setPassword('') }}>
       <input type="hidden" autoComplete="username" value={me.email ?? ''} readOnly />
       <Field label="New password" id="apass" hint="At least 8 characters"><input id="apass" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={e => setPassword(e.target.value)} /></Field>
       <button className="btn" disabled={password.length < 8}>Change password</button>
     </form>
-    <section className="stack"><h2>Your data</h2>
+    <section className="card stack"><h2>Your data</h2>
       <button className="btn" disabled={!ledger.expenses.length} onClick={() => download('tally-expenses.csv', toCsv(ledger.expenses, people, id => id === me.id ? me.name : name(id), id => group(id)?.name ?? ''))}><Download size={18} /> Export all expenses (CSV)</button>
       <button className="btn" onClick={() => {
         // Invite links are left out: a backup may be shared, and they give access.

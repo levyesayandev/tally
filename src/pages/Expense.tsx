@@ -6,7 +6,7 @@ import { ago, shortDate } from '../lib/dates'
 import { format } from '../lib/money'
 import type { Change } from '../lib/types'
 import { useApp } from '../store'
-import { Avatar, Empty, Page, useFeedback } from '../ui/ui'
+import { Avatar, CategoryTile, Empty, Page, useFeedback } from '../ui/ui'
 
 function changeText(c: Change) {
   if (c.field === 'amount') return `amount from ${format(Number(c.from), c.from_currency!)} to ${format(Number(c.to), c.to_currency!)}`
@@ -21,17 +21,17 @@ export function ExpensePage() {
   const [body, setBody] = useState(''), [busy, setBusy] = useState(false)
   const e = state.expenses.find(x => x.id === id)
   if (!e) return <Page title="Expense" back={true}><Empty title="This expense isn’t available"><p>It may be in a group you’re no longer part of.</p></Empty></Page>
-  const cat = category(e.category), Icon = e.is_payment ? Banknote : cat.icon, g = group(e.group_id)
+  const cat = category(e.category), g = group(e.group_id)
   const from = e.parties.find(p => p.paid > 0)?.person, to = e.parties.find(p => p.owed > 0)?.person
   const history = state.activity.filter(a => a.expense_id === e.id && a.kind !== 'comment_added' && a.kind !== 'expense_added')
   const thread = [...state.comments.filter(c => c.expense_id === e.id).map(c => ({ at: c.created_at, c })), ...history.map(a => ({ at: a.created_at, a }))].sort((x, y) => x.at.localeCompare(y.at))
   const remove = async () => {
-    if (await confirm({ title: e.is_payment ? 'Delete this payment?' : `Delete “${e.description}”?`, body: 'Everyone’s balances will change. You can restore it later from Activity.', action: 'Delete', danger: true })
-      && await attempt(() => call('delete_expense', { p_expense: e.id }), 'Deleted')) navigate(e.group_id ? `/groups/${e.group_id}` : '/groups', { replace: true })
+    const undo = () => attempt(() => call('restore_expense', { p_expense: e.id }), 'Restored')
+    if (await attempt(() => call('delete_expense', { p_expense: e.id }), e.is_payment ? 'Payment deleted' : `Deleted “${e.description.length > 24 ? e.description.slice(0, 23) + '…' : e.description}”`, undo)) navigate(e.group_id ? `/groups/${e.group_id}` : '/groups', { replace: true })
   }
   return <Page title="" back={true} actions={!e.deleted_at && <><button className="icon-btn" aria-label="Delete" onClick={remove}><Trash2 /></button><Link className="btn" to={`/expenses/${e.id}/edit`}><Pencil size={17} /> Edit</Link></>}>
     {e.deleted_at && <div className="notice row"><span className="grow">This was deleted {ago(e.deleted_at)} by {name(e.updated_by) === 'You' ? 'you' : name(e.updated_by)}.</span><button className="btn" onClick={() => attempt(() => call('restore_expense', { p_expense: e.id }), 'Restored')}>Restore</button></div>}
-    <section className="expense-head"><span className="tile" style={{ width: 56, height: 56 }}><Icon size={28} aria-hidden /></span><div className="grow">
+    <section className="expense-head">{e.is_payment ? <span className="tile" style={{ width: 60, height: 60 }}><Banknote size={28} aria-hidden /></span> : <CategoryTile r={cat} size={60} />}<div className="grow">
       <h1>{e.is_payment ? `${name(from)} paid ${name(to) === 'You' ? 'you' : name(to)}` : e.description}</h1><p className="total">{format(e.amount, e.currency)}</p>
       <p className="muted small">{shortDate(e.date)}{!e.is_payment && ` · ${cat.label}`}{g && <> · <Link to={`/groups/${g.id}`}>{g.name}</Link></>}</p>
       {e.original_amount && <p className="muted small">Converted from {format(e.original_amount, e.original_currency!)}</p>}

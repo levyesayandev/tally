@@ -6,9 +6,9 @@ import { format } from '../lib/money'
 import { appUrl, inviteUrl } from '../lib/supabase'
 import type { Id } from '../lib/types'
 import { useApp } from '../store'
-import { Avatar, Balance, Empty, Estimate, Field, Page, useFeedback, useShare } from '../ui/ui'
+import { Avatar, Balance, BalanceHero, Empty, Field, Page, useFeedback, useShare } from '../ui/ui'
 import { ExpenseList } from '../ui/ExpenseList'
-import { Overall, settleLink } from './Groups'
+import { settleLink } from './Groups'
 
 export function FriendsPage() {
   const { friends, ledger, me } = useApp()
@@ -16,7 +16,7 @@ export function FriendsPage() {
   const rows = friends.map(f => ({ f, b: totalBalance(ledger, me.id, f.id) }))
     .filter(({ b }) => filter === 'all' || Object.values(b).some(v => filter === 'owes' ? v > 0 : v < 0))
   return <Page title="Friends" actions={<><Link className="icon-btn" to="/search" aria-label="Search expenses"><Search /></Link><Link className="btn" to="/friends/new"><Plus size={18} /> Add friend</Link></>}>
-    <Overall />
+    <BalanceHero amounts={totalBalance(ledger, me.id)} />
     {friends.length > 3 && <div className="segments" role="group" aria-label="Show">{[['all', 'Everyone'], ['owes', 'Owe you'], ['owed', 'You owe']].map(([v, l]) => <button key={v} aria-pressed={filter === v} onClick={() => setFilter(v)}>{l}</button>)}</div>}
     {!friends.length && <Empty title="Add the people you share costs with"><p>They don’t need an account. You can invite them later and their history will be there.</p><Link className="btn primary" to="/friends/new">Add a friend</Link></Empty>}
     {friends.length > 0 && !rows.length && <p className="muted pad">Nobody here right now.</p>}
@@ -65,17 +65,16 @@ export function FriendPage() {
     }, 'All settled')
   }
   return <Page title={<><Avatar person={f} /><span className="clip">{f.name}</span></>} back="/friends">
-    <section className="overall">
-      <Balance amounts={total} /><Estimate amounts={total} />
-      {parts.length > 0 && <ul className="breakdown">{parts.map((p, i) => <li key={i}><span className="grow">{p.group ? group(p.group)?.name : 'Outside groups'}: {p.amount > 0 ? 'owes you' : 'you owe'} <b className={p.amount > 0 ? 'pos' : 'neg'}>{format(Math.abs(p.amount), p.currency)}</b></span>
+    <BalanceHero amounts={total} up={`${f.name} owes you`} down={`You owe ${f.name}`}>
+      {(parts.length > 1 || parts[0]?.group) && <ul className="breakdown">{parts.map((p, i) => <li key={i}><span className="grow">{p.group ? group(p.group)?.name : 'Outside groups'}: {p.amount > 0 ? 'owes you' : 'you owe'} <b className={p.amount > 0 ? 'pos' : 'neg'}>{format(Math.abs(p.amount), p.currency)}</b></span>
         {parts.length > 1 && <Link className="link" to={settleLink(asDebt(p), p.group)}>Settle</Link>}</li>)}</ul>}
       <div className="row wrap">
-        {parts.length > 1 ? <button className="btn primary" onClick={settleAll}>Settle all</button>
-          : <Link className="btn primary" to={parts[0] ? settleLink(asDebt(parts[0]), parts[0].group) : `/settle?from=${me.id}&to=${f.id}`}>Settle up</Link>}
-        <Link className="btn" to={`/expenses/new?friend=${f.id}`}>Add expense</Link>
-        {owed.length > 0 && <button className="btn" onClick={() => share(`Hi ${f.name}! You owe me ${owed.map(([c, v]) => format(v, c)).join(' + ')}.`, appUrl())}>Remind</button>}
+        {parts.length > 1 ? <button className="btn light" onClick={settleAll}>Settle all</button>
+          : <Link className="btn light" to={parts[0] ? settleLink(asDebt(parts[0]), parts[0].group) : `/settle?from=${me.id}&to=${f.id}`}>Settle up</Link>}
+        <Link className="btn glass" to={`/expenses/new?friend=${f.id}`}>Add expense</Link>
+        {owed.length > 0 && <button className="btn glass" onClick={() => share(`Hi ${f.name}! You owe me ${owed.map(([c, v]) => format(v, c)).join(' + ')}.`, appUrl())}>Remind</button>}
       </div>
-    </section>
+    </BalanceHero>
     {!f.registered && f.invite_token && <section className="card stack"><h2>{f.name} hasn’t joined yet</h2>
       <p>Share this personal link. When they sign up with it, all the expenses under this name become theirs.</p>
       <input readOnly aria-label="Invite link" value={inviteUrl(f.invite_token)} onFocus={e => e.target.select()} />

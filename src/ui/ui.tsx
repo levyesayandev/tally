@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ArrowLeft, House, Plane, Heart, Users, X } from 'lucide-react'
 import type { Amounts } from '../lib/balances'
+import { type Category, sectionColor } from '../lib/categories'
 import { convert } from '../lib/rates'
 import { CURRENCIES, currencyName, format } from '../lib/money'
 import type { GroupType, Id, Person } from '../lib/types'
@@ -24,6 +25,10 @@ export function GroupIcon({ type, size = 40 }: { type: GroupType; size?: number 
   return <span className="tile" style={{ width: size, height: size }} aria-hidden><Icon size={size * .5} /></span>
 }
 
+/** Category icon in the colour its section has in the charts. */
+export const CategoryTile = ({ r, size = 38 }: { r: Pick<Category, 'icon' | 'section'>; size?: number }) =>
+  <span className="tile tinted" aria-hidden style={{ width: size, height: size, '--s': sectionColor(r.section) } as React.CSSProperties}><r.icon size={size * .48} /></span>
+
 // ───────── money ─────────
 
 /** One line per currency, coloured by direction. */
@@ -41,17 +46,19 @@ export function Balance({ amounts, you = 'you', compact }: { amounts: Amounts; y
   })}</span>
 }
 
-/** Adds up several currencies in the user's own one, when rates are available. */
-export function Estimate({ amounts }: { amounts: Amounts }) {
-  const { rates, me } = useApp()
-  if (Object.keys(amounts).length < 2) return null
-  let total = 0
-  for (const [c, v] of Object.entries(amounts)) {
-    const x = convert(Math.abs(v), c, me.currency, rates)
-    if (x === null) return null
-    total += v < 0 ? -x : x
-  }
-  return <p className="muted small">About {format(Math.abs(total), me.currency)} {total < 0 ? 'to pay' : 'to get back'} in total, at today’s rates</p>
+/** The number a page is about: what someone owes or is owed. Several currencies are added up in the user's own one when rates are available. */
+export function BalanceHero({ amounts, up = 'You are owed', down = 'You owe', children }: { amounts: Amounts; up?: string; down?: string; children?: ReactNode }) {
+  const { rates, me } = useApp(), list = Object.entries(amounts), one = list.length === 1
+  let total: number | null = one ? list[0][1] : 0
+  if (!one) for (const [c, v] of list) { const x = convert(Math.abs(v), c, me.currency, rates); total = x === null || total === null ? null : total + (v < 0 ? -x : x) }
+  const currency = one ? list[0][0] : me.currency
+  return <section className="hero at-hero">
+    <div className="hero-main">{!list.length ? <><small>Balance</small><strong className="figure">All settled up</strong></>
+      : total === null ? <><small>Balance</small><Balance amounts={amounts} /></>
+      : <><small>{total < 0 ? down : up}{!one && ' about'}</small><strong className={`figure ${total < 0 ? 'neg' : 'pos'}`}>{format(Math.abs(total), currency)}</strong></>}</div>
+    {!one && total !== null && list.length > 0 && <><ul className="money-chips">{list.map(([c, v]) => <li key={c} className={v > 0 ? 'pos' : 'neg'}>{v > 0 ? '+' : '−'}{format(Math.abs(v), c)}</li>)}</ul><p className="fine">Added up at today’s rates</p></>}
+    {children}
+  </section>
 }
 
 export function CurrencySelect({ value, onChange, id, label = 'Currency', compact }: { value: string; onChange(c: string): void; id?: string; label?: string; compact?: boolean }) {
@@ -73,10 +80,16 @@ export function Page({ title, back, actions, children }: { title: ReactNode; bac
     <header className="page-head">
       {back && <button className="icon-btn" onClick={goBack} aria-label="Back"><ArrowLeft /></button>}
       <h1>{title}</h1>
-      {actions && <div className="row head-actions">{actions}</div>}
+      <div className="row head-actions">{actions}{!back && <Me />}</div>
     </header>
     {children}
   </>
+}
+
+/** The way to the account page on a phone. Wider screens have it in the sidebar. */
+function Me() {
+  const { me } = useApp()
+  return <Link to="/account" className="me-link" aria-label="Your account"><Avatar person={me} size={38} /></Link>
 }
 
 export function Field({ label, hint, children, id }: { label: string; hint?: ReactNode; children: ReactNode; id?: string }) {
@@ -108,32 +121,32 @@ export function Modal({ title, onClose, children }: { title: string; onClose(): 
 
 interface Ask { title: string; body?: string; action: string; danger?: boolean }
 interface Feedback {
-  toast(message: string, bad?: boolean): void
+  toast(message: string, bad?: boolean, undo?: () => void): void
   confirm(ask: Ask): Promise<boolean>
   /** Runs an action, shows any error, and returns whether it worked. */
-  attempt(action: () => Promise<unknown>, done?: string): Promise<boolean>
+  attempt(action: () => Promise<unknown>, done?: string, undo?: () => void): Promise<boolean>
 }
 const FeedbackContext = createContext<Feedback>(null!)
 export const useFeedback = () => useContext(FeedbackContext)
 
 export function FeedbackProvider({ children }: { children: ReactNode }) {
-  const [message, setMessage] = useState<{ text: string; bad?: boolean; key: number } | null>(null)
+  const [message, setMessage] = useState<{ text: string; bad?: boolean; undo?: () => void; key: number } | null>(null)
   const [ask, setAsk] = useState<(Ask & { resolve(v: boolean): void }) | null>(null)
-  const toast = useCallback((text: string, bad?: boolean) => setMessage({ text, bad, key: Date.now() }), [])
+  const toast = useCallback((text: string, bad?: boolean, undo?: () => void) => setMessage({ text, bad, undo, key: Date.now() }), [])
   const confirm = useCallback((a: Ask) => new Promise<boolean>(resolve => setAsk({ ...a, resolve })), [])
-  const attempt = useCallback(async (action: () => Promise<unknown>, done?: string) => {
-    try { await action(); if (done) toast(done); return true } catch (e) { toast(friendlyError(e), true); return false }
+  const attempt = useCallback(async (action: () => Promise<unknown>, done?: string, undo?: () => void) => {
+    try { await action(); if (done) toast(done, false, undo); return true } catch (e) { toast(friendlyError(e), true); return false }
   }, [toast])
   useEffect(() => {
     if (!message) return
-    const t = setTimeout(() => setMessage(null), message.bad ? 7000 : 3000)
+    const t = setTimeout(() => setMessage(null), message.bad || message.undo ? 8000 : 3000)
     return () => clearTimeout(t)
   }, [message])
   const answer = (v: boolean) => { ask?.resolve(v); setAsk(null) }
   const [value] = useState({ toast, confirm, attempt })
   return <FeedbackContext.Provider value={value}>
     {children}
-    <div className="toasts" role="status" aria-live="polite">{message && <div key={message.key} className={message.bad ? 'toast bad' : 'toast'}>{message.text}</div>}</div>
+    <div className="toasts" role="status" aria-live="polite">{message && <div key={message.key} className={message.bad ? 'toast bad' : 'toast'}>{message.text}{message.undo && <button onClick={() => { message.undo!(); setMessage(null) }}>Undo</button>}</div>}</div>
     {ask && <Modal title={ask.title} onClose={() => answer(false)}>
       {ask.body && <p>{ask.body}</p>}
       <div className="row end">

@@ -33,9 +33,8 @@ export function SettleForm({ old }: { old?: Expense }) {
   const select = (label: string, value: string, set: (v: string) => void) => <div className="party"><Avatar person={person(value)} size={56} />
     <select aria-label={label} value={value} onChange={e => set(e.target.value)}>{people.map(p => <option key={p} value={p}>{name(p)}</option>)}</select></div>
   return <Page title={old ? 'Edit payment' : 'Settle up'} back={true}><form className="stack form" onSubmit={submit}>
-    <div className="transfer">{select('Who paid', from, setFrom)}<span className="arrow"><small>paid</small><ArrowRight aria-hidden /></span>{select('Who received it', to, setTo)}</div>
-    <div className="amount-row"><Field label="Amount" id="amount"><input id="amount" className="big" inputMode="decimal" autoComplete="off" placeholder="0.00" value={text} onChange={e => setText(e.target.value)} /></Field>
-      <Field label="Currency" id="cur"><CurrencySelect id="cur" compact value={currency} onChange={setCurrency} /></Field></div>
+    <div className="transfer card">{select('Who paid', from, setFrom)}<span className="arrow"><small>paid</small><ArrowRight aria-hidden /></span>{select('Who received it', to, setTo)}</div>
+    <div className="amount-card card"><div><input aria-label="Amount" className="money" inputMode="decimal" autoComplete="off" placeholder="0.00" value={text} onChange={e => setText(e.target.value)} /><CurrencySelect compact value={currency} onChange={setCurrency} /></div></div>
     {!old && debts.map((d, i) => <button type="button" key={i} className="link" onClick={() => { setFrom(d.from); setTo(d.to); setCurrency(d.currency); setText(toInput(d.amount, d.currency)) }}>{name(d.from)} {d.from === me.id ? 'owe' : 'owes'} {d.to === me.id ? 'you' : name(d.to)} {format(d.amount, d.currency)}. Use this amount</button>)}
     <Field label="Date" id="date"><input id="date" type="date" required value={date} onChange={e => e.target.value && setDate(e.target.value)} /></Field>
     <Field label="Note (optional)" id="notes"><input id="notes" maxLength={5000} placeholder="Cash, bank transfer" value={notes} onChange={e => setNotes(e.target.value)} /></Field>

@@ -7,7 +7,8 @@ Share expenses with friends and see who owes whom. A personal, Splitwise-style w
 - Many currencies, with optional conversion at daily rates
 - Settle up, simplify debts, reminders you share in any chat
 - Comments, change history, activity feed, restore deleted expenses and groups
-- Charts and totals, search, CSV export, JSON backup
+- Insights: spending over time, by category, group and person, compared with the period before. Uncheck any category or single expense and every number follows
+- Search, CSV export, JSON backup
 - Friends can be added by name only, and take over their history later through an invite link
 - Installs on the home screen and shows your last loaded data offline
 

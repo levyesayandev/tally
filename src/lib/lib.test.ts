@@ -5,6 +5,7 @@ import { balanceFor, buildLedger, friendBreakdown, groupDebts, netByCurrency, pa
 import { convert, convertExpense } from './rates'
 import { toCsv } from './csv'
 import { guessCategory } from './categories'
+import { addMonths, axis, byCategory, byPerson, change, comparable, daysIn, isCounted, NOTHING, onlyCategory, resolvePeriod, setCategory, stepFor, sum as total, timeline, toEntries, toggleExpense, within } from './analytics'
 import type { Expense, Party, State } from './types'
 
 const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
@@ -145,5 +146,67 @@ describe('export and categories', () => {
   })
   it('guesses categories', () => {
     expect(['Taxi home', 'weekly Groceries', 'Something'].map(guessCategory)).toEqual(['taxi', 'groceries', 'general'])
+  })
+})
+
+describe('analytics', () => {
+  const rates = { at: 0, rates: { USD: 1, EUR: .5 } }, custom = { from: '2026-03-10', to: '2026-03-01' }
+  const food = exp([['a', 1000, 400], ['b', 0, 600]], { id: 'food', category: 'dining', date: '2026-03-02' })
+  const food2 = exp([['b', 500, 250], ['a', 0, 250]], { id: 'food2', category: 'dining', date: '2026-03-20' })
+  const rent = exp([['a', 9000, 4500], ['b', 0, 4500]], { id: 'rent', category: 'rent', date: '2026-02-01' })
+  const euro = exp([['a', 300, 100], ['b', 0, 200]], { id: 'euro', category: 'taxi', date: '2026-03-03', currency: 'EUR' })
+  const pay = exp([['b', 700, 0], ['a', 0, 700]], { id: 'pay', is_payment: true, date: '2026-03-04' })
+  const all = [food, food2, rent, euro, pay]
+  const get = (out = NOTHING, measure: 'share' | 'total' | 'paid' = 'share', r: typeof rates | null = null) => toEntries(all, 'a', measure, 'USD', r, out)
+  const counted = (list: ReturnType<typeof get>) => total(list.filter(x => x.counted))
+
+  it('compares unfinished periods with the same stretch before', () => {
+    const p = (id: Parameters<typeof resolvePeriod>[0], day = '2026-03-31') => resolvePeriod(id, day, custom, ['2025-11-20'])
+    expect(p('month')).toMatchObject({ range: { from: '2026-03-01', to: '2026-03-31' }, previous: { from: '2026-02-01', to: '2026-02-28' } })
+    expect(p('month', '2026-01-05').previous).toEqual({ from: '2025-12-01', to: '2025-12-05' })
+    expect(p('last', '2026-01-05')).toMatchObject({ range: { from: '2025-12-01', to: '2025-12-31' }, previous: { from: '2025-11-01', to: '2025-11-30' } })
+    expect(p('3m')).toMatchObject({ range: { from: '2026-01-01', to: '2026-03-31' }, previous: { from: '2025-10-01', to: '2025-12-31' } })
+    expect(p('year').previous).toEqual({ from: '2025-01-01', to: '2025-03-31' })
+    expect(p('custom')).toMatchObject({ range: { from: '2026-03-01', to: '2026-03-10' }, previous: { from: '2026-02-19', to: '2026-02-28' } })
+    expect(p('all')).toMatchObject({ range: { from: '2025-11-01', to: '2026-03-31' }, previous: null })
+    expect([addMonths('2026-03-31', -1), addMonths('2024-02-29', 12), daysIn({ from: '2026-03-01', to: '2026-04-01' })]).toEqual(['2026-02-28', '2025-02-28', 32])
+  })
+  it('counts my share, the total, or what I paid, and never payments', () => {
+    expect([counted(get()), counted(get(NOTHING, 'total')), counted(get(NOTHING, 'paid'))]).toEqual([5150, 10500, 10000])
+    expect(counted(get(NOTHING, 'total', rates))).toBe(11100)
+  })
+  it('leaves out categories and single expenses', () => {
+    let out = setCategory('dining', false, NOTHING, all)
+    expect(counted(get(out))).toBe(4500)
+    expect(isCounted(exp([['a', 1, 1]], { category: 'dining' }), out)).toBe(false) // also ones added later
+    out = toggleExpense(food, out, all) // bring back one expense from an unchecked category
+    expect(out).toEqual({ categories: [], expenses: ['food2'] })
+    expect(counted(get(out))).toBe(4900)
+    expect(byCategory(get(out), []).map(r => [r.c.id, r.state, r.counted, r.total])).toEqual([['rent', 'on', 4500, 4500], ['dining', 'some', 400, 650]])
+    expect(setCategory('dining', true, out, all)).toEqual(NOTHING)
+    expect(toggleExpense(food2, out, all)).toEqual(NOTHING)
+    expect(counted(get(onlyCategory('rent')))).toBe(4500); expect(counted(get(onlyCategory(null)))).toBe(0)
+  })
+  it('puts every counted cent in exactly one bar', () => {
+    for (const range of [{ from: '2026-03-01', to: '2026-03-31' }, { from: '2026-01-01', to: '2026-03-31' }, { from: '2025-06-01', to: '2026-03-31' }, { from: '2020-01-01', to: '2026-12-31' }]) {
+      const list = get(setCategory('taxi', false, NOTHING, all), 'total', rates).filter(within(range)), bars = timeline(list, range)
+      expect(sum(bars.map(b => b.total))).toBe(counted(list))
+      expect(sum(bars.flatMap(b => Object.values(b.parts)))).toBe(counted(list))
+      expect([bars[0].from, bars.at(-1)!.to]).toEqual([range.from, range.to])
+    }
+    expect(['2026-03-31', '2026-05-01', '2026-12-31', '2030-01-01'].map(to => stepFor({ from: '2026-03-01', to }))).toEqual(['day', 'week', 'month', 'year'])
+  })
+  it('compares periods only when that is fair', () => {
+    const feb = { from: '2026-02-01', to: '2026-02-28' }, mar = { from: '2026-03-01', to: '2026-03-31' }, jan = { from: '2026-01-01', to: '2026-01-31' }
+    expect(comparable(get(), mar, feb, NOTHING)).toBe(true)
+    expect(comparable(get(), feb, jan, NOTHING)).toBe(false) // nothing was recorded that early
+    expect(comparable(get(), mar, null, NOTHING)).toBe(false)
+    expect(comparable(get(), mar, feb, setCategory('dining', false, NOTHING, all))).toBe(true)
+    expect(comparable(get(), mar, feb, toggleExpense(food, NOTHING, all))).toBe(false)
+  })
+  it('shows who paid, percent changes, and round axis marks', () => {
+    expect(byPerson(get(onlyCategory('dining'), 'total'), 'USD', null)).toEqual([{ person: 'a', paid: 1000, owed: 650 }, { person: 'b', paid: 500, owed: 850 }])
+    expect([change(150, 100), change(50, 100), change(5, 0)]).toEqual([50, -50, null])
+    expect([axis(9400), axis(0), axis(2)]).toEqual([[0, 5000, 10000], [0], [0, 1, 2]])
   })
 })

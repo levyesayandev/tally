@@ -7,6 +7,7 @@ import { localDate, monthLabel } from '../lib/dates'
 import { format } from '../lib/money'
 import type { Expense } from '../lib/types'
 import { useApp } from '../store'
+import { CategoryTile } from './ui'
 
 function payers(e: Expense, name: (id: string) => string) {
   const list = e.parties.filter(p => p.paid > 0)
@@ -16,15 +17,13 @@ function payers(e: Expense, name: (id: string) => string) {
 export function ExpenseRow({ e, showGroup }: { e: Expense; showGroup?: boolean }) {
   const { state, name, short, group } = useApp()
   const mine = e.parties.find(p => p.person === state.me), net = (mine?.paid ?? 0) - (mine?.owed ?? 0)
-  const day = localDate(e.date), g = showGroup && e.group_id ? group(e.group_id)?.name : null
-  const Icon = e.is_payment ? Banknote : category(e.category).icon
+  const g = showGroup && e.group_id ? group(e.group_id)?.name : null, day = localDate(e.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
   const receiver = e.is_payment ? name(e.parties.find(p => p.owed > 0)?.person) : ''
   return <li><Link to={`/expenses/${e.id}`} className={e.is_payment ? 'item payment' : 'item'}>
-    <time dateTime={e.date} className="day"><small>{day.toLocaleDateString('en-GB', { month: 'short' })}</small>{day.getDate()}</time>
-    <span className="tile" aria-hidden><Icon size={19} /></span>
+    {e.is_payment ? <span className="tile" aria-hidden><Banknote size={20} /></span> : <CategoryTile r={category(e.category)} size={42} />}
     <span className="grow">
       <b className="clip">{e.is_payment ? `${payers(e, name)} paid ${receiver === 'You' ? 'you' : receiver}` : e.description}</b>
-      <small className="muted clip">{e.is_payment ? 'Payment' : `${payers(e, short)} paid ${format(e.amount, e.currency)}`}{g && ` · ${g}`}</small>
+      <small className="muted clip"><time dateTime={e.date}>{day}</time>{!e.is_payment && ` · ${payers(e, short)} paid ${format(e.amount, e.currency)}`}{g && ` · ${g}`}</small>
     </span>
     {e.is_payment ? <b className="amount">{format(e.amount, e.currency)}</b>
       : !mine ? <small className="muted amount">not involved</small>

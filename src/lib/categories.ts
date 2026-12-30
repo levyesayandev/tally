@@ -45,6 +45,12 @@ export const CATEGORIES: Category[] = [
   c('Life', 'childcare', 'Children', Baby, 'kids baby diapers kindergarten childcare toys'),
   c('Life', 'taxes', 'Taxes and fees', Banknote, 'tax taxes fee fine visa'),
 ]
+/** Fixed order and colour for each section, so a colour always means the same thing. Checked for colour blindness in this order. */
+export const SECTIONS = [['Home', 'home'], ['Food and drink', 'food'], ['Transport', 'transport'], ['Bills', 'bills'], ['Entertainment', 'fun'], ['Life', 'life'], ['General', 'general']]
+  .map(([name, key]) => ({ name, color: `var(--s-${key})` }))
+const colors = new Map(SECTIONS.map(s => [s.name, s.color]))
+export const sectionColor = (section: string) => colors.get(section)!
+
 const byId = new Map(CATEGORIES.map(x => [x.id, x]))
 export const category = (id: string) => byId.get(id) ?? CATEGORIES[0]
 

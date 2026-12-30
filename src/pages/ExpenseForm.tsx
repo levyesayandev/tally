@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Plus, X } from 'lucide-react'
-import { CATEGORIES, guessCategory } from '../lib/categories'
+import { ChevronDown, Plus, X } from 'lucide-react'
+import { CATEGORIES, category as byCategory, guessCategory } from '../lib/categories'
 import { today } from '../lib/dates'
 import { groupBy } from '../lib/groupBy'
 import { allocate, format, parseMoney, toInput } from '../lib/money'
@@ -9,7 +9,7 @@ import { convert } from '../lib/rates'
 import { computeSplit } from '../lib/split'
 import type { Expense, Id, Item, SplitType } from '../lib/types'
 import { useApp } from '../store'
-import { Avatar, CurrencySelect, Empty, Field, Page, useFeedback } from '../ui/ui'
+import { Avatar, CategoryTile, CurrencySelect, Empty, Field, Modal, Page, useFeedback } from '../ui/ui'
 import { SettleForm } from './Settle'
 
 const TYPES: { id: SplitType; label: string; hint: string }[] = [
@@ -41,6 +41,7 @@ export function ExpenseForm({ old }: { old?: Expense }) {
   const [date, setDate] = useState(old?.date ?? today()), [notes, setNotes] = useState(old?.notes ?? '')
   const [original, setOriginal] = useState(old?.original_amount ? { amount: old.original_amount, currency: old.original_currency! } : null)
   const [busy, setBusy] = useState(false), [tried, setTried] = useState(false)
+  const [open, setOpen] = useState(Boolean(old && (old.split_type !== 'equal' || old.parties.filter(p => p.paid > 0).length > 1))), [picking, setPicking] = useState(false)
 
   // People already on the expense stay available even if they have left the group.
   const people = useMemo(() => {
@@ -118,6 +119,12 @@ export function ExpenseForm({ old }: { old?: Expense }) {
     if (ok) { if (history.state?.idx > 0) navigate(-1); else navigate(groupId ? `/groups/${groupId}` : '/groups') } else setBusy(false)
   }
 
+  // The usual case fits in one line. Anything unfinished or unusual opens by itself.
+  const showHow = open || (amount > 0 && Boolean(payerError || split.error))
+  const payerName = activePayer === 'many' ? 'Several people' : name(activePayer), included = people.filter(p => !out.includes(p)), full = type === 'equal' && included.length === 1 ? included[0] : null
+  const summary = full && full !== activePayer ? `${payerName} paid, ${full === me.id ? 'you owe' : `${name(full)} owes`} all of it` : `${payerName} paid, split ${{ equal: included.length < people.length ? `equally between ${included.length}` : 'equally', exact: 'by amounts', percent: 'by percent', shares: 'by shares', adjust: 'with adjustments', items: 'by item' }[type]}`
+  const mine = split.owed?.[me.id] ?? 0, each = people.length < 2 ? 'Choose who shares it above' : amount && split.owed ? type === 'equal' && included.length > 1 ? `${amount % included.length ? 'About ' : ''}${format(split.owed[included.at(-1)!] ?? 0, currency)} each` : `Your share is ${format(mine, currency)}` : 'Tap to change who paid or how it’s split'
+
   const net = split.owed && !payerError ? (paid[me.id] ?? 0) - (split.owed[me.id] ?? 0) : 0
   const setItem = (i: number, change: Partial<Item>) => setItems(items.map((x, k) => k === i ? { ...x, ...change } : x))
   const toggle = (list: Id[], p: Id) => list.includes(p) ? list.filter(x => x !== p) : [...list, p]
@@ -130,14 +137,17 @@ export function ExpenseForm({ old }: { old?: Expense }) {
     {!groupId && (friends.length ? <div className="chips" role="group" aria-label="Friends">{friends.map(f => <button type="button" key={f.id} className="chip" aria-pressed={withFriends.includes(f.id)} onClick={() => setWithFriends(toggle(withFriends, f.id))}><Avatar person={f} size={24} />{f.name}</button>)}</div>
       : <p className="notice">Add a friend or a group first, so there’s someone to split with.</p>)}
 
-    <Field label="Description" id="desc"><input id="desc" autoFocus={!old} maxLength={200} placeholder="Dinner, taxi, rent" value={description} onChange={e => setDescription(e.target.value)} /></Field>
-    <div className="amount-row">
-      <Field label="Amount" id="amount"><input id="amount" className="big" inputMode="decimal" autoComplete="off" placeholder="0.00" value={amountText} onChange={e => { setAmountText(e.target.value); setOriginal(null) }} onBlur={() => { if (amount && /\d\s*[+-]/.test(amountText)) setAmountText(toInput(amount, currency)) }} /></Field>
-      <Field label="Currency" id="cur"><CurrencySelect id="cur" compact value={currency} onChange={c => { setCurrency(c); setOriginal(null) }} /></Field>
+    <div className="amount-card card">
+      <div><input aria-label="Amount" className="money" autoFocus={!old} inputMode="decimal" autoComplete="off" placeholder="0.00" value={amountText} onChange={e => { setAmountText(e.target.value); setOriginal(null) }} onBlur={() => { if (amount && /\d\s*[+-]/.test(amountText)) setAmountText(toInput(amount, currency)) }} />
+        <CurrencySelect compact value={currency} onChange={c => { setCurrency(c); setOriginal(null) }} /></div>
+      <div><button type="button" className="cat-btn" aria-label={`Category: ${byCategory(category).label}. Change`} onClick={() => setPicking(true)}><CategoryTile r={byCategory(category)} size={44} /></button>
+        <input aria-label="Description" className="what" maxLength={200} placeholder="What was it for?" value={description} onChange={e => setDescription(e.target.value)} /></div>
     </div>
     {converted ? <button type="button" className="link" onClick={applyConversion}>Convert to {home} (about {format(converted, home)} today)</button> : null}
     {original && <p className="muted small">Converted from {format(original.amount, original.currency)}</p>}
 
+    <section className="card how"><button type="button" className="disclose" aria-expanded={showHow} onClick={() => setOpen(!open)}><span className="grow"><b>{summary}</b><small className="muted">{each}</small></span><ChevronDown className="chevron" size={20} aria-hidden /></button>
+    {showHow && <div className="how-body">
     {quick.length > 0 && <div className="quick" role="group" aria-label="Common splits">{quick.map(q => <button type="button" key={q.label} aria-pressed={isQuick(q)} onClick={() => { setPayer(q.payer); setType('equal'); setValues({}); setOut(q.full ? people.filter(p => p !== q.full) : []) }}>{q.label}</button>)}</div>}
 
     <Field label="Paid by" id="payer"><select id="payer" value={activePayer} onChange={e => setPayer(e.target.value)}>{people.map(p => <option key={p} value={p}>{name(p)}</option>)}{people.length > 1 && <option value="many">More than one person</option>}</select></Field>
@@ -162,9 +172,10 @@ export function ExpenseForm({ old }: { old?: Expense }) {
       </li>
     })}</ul>
     {split.note && <p className="muted small">{split.note}</p>}
+    </div>}</section>
 
     <div className="two">
-      <Field label="Category" id="cat"><select id="cat" value={category} onChange={e => setCat(e.target.value)}>{[...groupBy(CATEGORIES, c => c.section)].map(([s, list]) => <optgroup key={s} label={s}>{list.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</optgroup>)}</select></Field>
+      <Field label="Category" id="cat"><button type="button" id="cat" className="btn pick-cat" onClick={() => setPicking(true)}><span className="clip">{byCategory(category).label}</span></button></Field>
       <Field label="Date" id="date"><input id="date" type="date" required value={date} onChange={e => e.target.value && setDate(e.target.value)} /></Field>
     </div>
     <Field label="Notes (optional)" id="notes"><textarea id="notes" rows={2} maxLength={5000} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
@@ -173,5 +184,7 @@ export function ExpenseForm({ old }: { old?: Expense }) {
       <p role="status" className={problem && (tried || amount > 0 && description) ? 'error' : 'muted'}>{problem ? (tried || (amount > 0 && description) ? problem : '') : net ? <>You {net > 0 ? 'get back' : 'owe'} <b className={net > 0 ? 'pos' : 'neg'}>{format(Math.abs(net), currency)}</b></> : 'This doesn’t change your balance.'}</p>
       <button className="btn primary" disabled={busy || offline}>{offline ? 'You’re offline' : busy ? 'Saving…' : 'Save'}</button>
     </div>
+    {picking && <Modal title="Category" onClose={() => setPicking(false)}>{[...groupBy(CATEGORIES, c => c.section)].map(([section, list]) => <section key={section}><h3 className="muted">{section}</h3>
+      <div className="cat-grid">{list.map(c => <button type="button" key={c.id} aria-pressed={c.id === category} onClick={() => { setCat(c.id); setPicking(false) }}><CategoryTile r={c} size={46} />{c.label}</button>)}</div></section>)}</Modal>}
   </form></Page>
 }

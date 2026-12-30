@@ -33,4 +33,6 @@ await add(ann, trip, 'Fado concert', 'entertainment', 9000, 'EUR', 37, dan, [ann
 for (let m = 0; m < 9; m++) { await add(ben, home, 'Rent', 'rent', 180000, 'USD', 30 * m + 2, m % 2 ? ben.id : ann.id, two); await add(ann, home, 'Groceries', 'groceries', 6312 + m * 977, 'USD', 30 * m + 6, ann.id, two) }
 await add(ben, home, 'Electricity', 'electricity', 8341, 'USD', 12, ben.id, two)
 await add(ann, null, 'Birthday present for Dan', 'gifts', 5001, 'USD', 9, ben.id, two)
+const small = [['Dinner at Nonna', 'dining', 7450], ['Taxi home', 'taxi', 1890], ['Cinema', 'movies', 2800], ['Fuel', 'fuel', 5230], ['Internet', 'internet', 3999], ['Pharmacy', 'medical', 2315], ['Wine for Friday', 'liquor', 2650], ['Brunch', 'dining', 3820], ['Football pitch', 'sports', 4000], ['Lamp', 'furniture', 6900], ['Sushi', 'dining', 5675], ['Metro cards', 'transit', 2000]]
+for (const [i, [description, category, amount]] of [...small, ...small, ...small].entries()) await add(i % 3 ? ann : ben, home, description, category, amount + i * 37, 'USD', i * 3, i % 2 ? ben.id : ann.id, two)
 console.log('Sample data ready. Sign-in details: dev/seed-login.json')
