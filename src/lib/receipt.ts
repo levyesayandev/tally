@@ -14,7 +14,7 @@ export function toReceipt(answer: unknown, home: string, today: string): Receipt
   const minor = (x: unknown) => { const n = typeof x === 'number' && Number.isFinite(x) ? Math.round(Number((x * 10 ** decimals(currency)).toPrecision(15))) : 0; return Number.isSafeInteger(n) ? n : 0 }
   const items: Item[] = [], extras: Extra[] = []
   for (const x of list(a.items).slice(0, 150)) {
-    const amount = minor(x.price), count = Math.round(Number(x.quantity)), name = words(x.name, 80) || 'Item'
+    const amount = minor(x.price), count = Math.round(Number(x.quantity)), name = words(x.name, 80).replace(count > 1 ? new RegExp(`^${count}\\s?[x×*]\\s+(?=\\p{L})`, 'iu') : /^1\s?[x×*]\s+(?=\p{L})/iu, '') || 'Item' // the quantity is added below
     if (amount > 0) items.push({ name: count > 1 && count < 100 && Math.abs(Number(x.quantity) - count) < 1e-6 ? `${count} × ${name}` : name, amount: toInput(amount, currency), people: [] })
     else if (amount < 0) extras.push({ name, amount }) // a refund or coupon printed among the items
   }

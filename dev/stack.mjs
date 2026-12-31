@@ -29,18 +29,20 @@ const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url')
 const body = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ role: 'anon', iss: 'local', exp: 4102444800 })}`
 const key = `${body}.${createHmac('sha256', 'local-development-secret-with-at-least-32-characters').update(body).digest('base64url')}`
 
-// The receipt function runs in Deno, as it does at Supabase. Without a key of your own it talks to a stand-in for Gemini.
-const secrets = `${here}../supabase/functions/.env`, real = existsSync(secrets)
+// The functions run in Deno, as they do at Supabase. Without a key of your own, or with STAND_IN=1, they talk to a stand-in for Gemini.
+const secrets = `${here}../supabase/functions/.env`, real = !process.env.STAND_IN && existsSync(secrets) && /^\s*GEMINI_API_KEY\s*=\s*[^\s#]/m.test(readFileSync(secrets, 'utf8'))
 if (!real) fakeGemini(54326)
-const fn = spawn('deno', ['run', '--no-prompt', '--allow-net', '--allow-env', ...real ? [`--env-file=${secrets}`] : [], `${here}../supabase/functions/read-receipt/index.ts`], {
+const functions = { 'read-receipt': 54325, 'read-speech': 54327 }
+const running = Object.entries(functions).map(([name, port]) => spawn('deno', ['run', '--no-prompt', '--allow-net', '--allow-env', ...real ? [`--env-file=${secrets}`] : [], `${here}../supabase/functions/${name}/index.ts`], {
   stdio: ['ignore', 'inherit', 'inherit'],
-  env: { ...process.env, DENO_SERVE_ADDRESS: 'tcp:127.0.0.1:54325', SUPABASE_URL: 'http://127.0.0.1:54321', ...real ? {} : { GEMINI_API_KEY: 'local', GEMINI_URL: 'http://127.0.0.1:54326' } },
-})
-fn.on('error', () => console.log('Deno is not installed, so scanning receipts is off. Everything else works.'))
+  env: { ...process.env, DENO_SERVE_ADDRESS: `tcp:127.0.0.1:${port}`, SUPABASE_URL: 'http://127.0.0.1:54321', ...real ? {} : { GEMINI_API_KEY: 'local', GEMINI_URL: 'http://127.0.0.1:54326' } },
+}))
+running[0].on('error', () => console.log('Deno is not installed, so speaking and scanning receipts are off. Everything else works.'))
+running[1].on('error', () => {})
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit())
-process.on('exit', () => fn.kill())
+process.on('exit', () => running.forEach(f => f.kill()))
 
-const routes = { '/functions/v1/read-receipt': 54325, '/auth/v1': 54323, '/rest/v1': 54324 }
+const routes = { ...Object.fromEntries(Object.entries(functions).map(([name, port]) => [`/functions/v1/${name}`, port])), '/auth/v1': 54323, '/rest/v1': 54324 }
 http.createServer((req, res) => {
   const cors = {
     'access-control-allow-origin': '*', 'access-control-allow-methods': '*',
@@ -55,4 +57,4 @@ http.createServer((req, res) => {
   })
   up.on('error', () => res.writeHead(502, cors).end('{"message":"Local backend is not running"}'))
   req.pipe(up)
-}).listen(54321, '127.0.0.1', () => console.log(`Local backend ready. Receipts are read by ${real ? 'Gemini, with your key' : 'a stand-in that always gives the same answer'}.\nVITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_KEY=${key}`))
+}).listen(54321, '127.0.0.1', () => console.log(`Local backend ready. Speech and receipts are read by ${real ? 'Gemini, with your key' : 'a stand-in with fixed answers'}.\nVITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_KEY=${key}`))

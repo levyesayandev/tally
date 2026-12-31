@@ -13,6 +13,6 @@
     }
   },
 
-  // Reads receipt photos. Only signed-in people can call it. Its key is a secret set in the dashboard, not here.
-  "functions": { "read-receipt": { "verify_jwt": true } }
+  // They read receipt photos and spoken sentences. Only signed-in people can call them. Their key is a secret set in the dashboard, not here.
+  "functions": { "read-receipt": { "verify_jwt": true }, "read-speech": { "verify_jwt": true } }
 }

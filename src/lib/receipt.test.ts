@@ -27,4 +27,8 @@ describe('receipts', () => {
     expect(separate(beer, 'EUR').map(x => [x.name, x.amount])).toEqual([['Beer', '3.34'], ['Beer', '3.33'], ['Beer', '3.33']])
     expect([portions(beer), portions({ ...beer, name: 'Beer' }), portions({ ...beer, name: '99 × Nails' })]).toEqual([3, 1, 1])
   })
+  it('does not repeat a quantity that is printed in the name', () => {
+    const names = toReceipt({ items: [{ name: '2x Schnitzel', quantity: 2, price: 37.8 }, { name: '1 x Cola', quantity: 1, price: 3 }, { name: '7up', quantity: 2, price: 5 }, { name: '2XL shirt', quantity: 2, price: 9 }], extras: [], total: 54.8 }, 'EUR', '2026-12-31')!.items.map(x => x.name)
+    expect(names).toEqual(['2 × Schnitzel', 'Cola', '2 × 7up', '2 × 2XL shirt'])
+  })
 })

@@ -4,8 +4,8 @@ Share expenses with friends and see who owes whom. A personal, Splitwise-style w
 
 - Groups, friends, and direct expenses between friends
 - Split equally, by amounts, percent, shares, plus/minus, or item by item; one or several payers
-- Add an expense by voice: "Dinner 45 dollars with Ben, I paid" fills in the form (English)
-- Scan a receipt: a photo becomes a list of items, you mark who had what, and tax, tip and fees are shared in proportion
+- Add an expense by voice: "Dinner 60, I paid. Ben owes 25, Cara 15 and the rest is mine" fills in the form (English)
+- Scan a receipt: a new photo or a picture you have becomes a list of items, you mark who had what, and tax, tip and fees are shared in proportion
 - Many currencies, with optional conversion at daily rates
 - Settle up, simplify debts, reminders you share in any chat
 - Comments, change history, activity feed, restore deleted expenses and groups
@@ -35,13 +35,13 @@ The website is static (GitHub Pages). Accounts and data live in a free [Supabase
 
 Email confirmation is off in these settings, because Supabase's built-in mailer only delivers to your own team and friends could not finish signing up. To turn it on, connect your own mail server first.
 
-**Scanning receipts (optional).** Photos are read by Google Gemini, through a small function that keeps the key secret.
+**Voice and receipts (optional).** Spoken sentences and photos are read by Google Gemini, through two small functions that keep the key secret. Without them, voice still works with a simpler reading on the device.
 
 1. Create a free key in [Google AI Studio](https://aistudio.google.com/apikey), in a project without billing so that it can never cost anything.
 2. In Supabase, open [Edge Functions → Secrets](https://supabase.com/dashboard/project/_/functions/secrets) and add it as `GEMINI_API_KEY`. Never put it in this repository.
-3. Run `npx supabase functions deploy read-receipt`.
+3. Run `npx supabase functions deploy`.
 
-On the free tier Google may use the photos to improve its products, and people may review them. Its terms also ask for a paid key when an app is offered to people in the EEA, Switzerland or the UK, and for users to be 18 or older. The app explains the photo part before the first scan and doesn't keep photos. Each person can scan 25 receipts a day, and everyone together 250 (`supabase/migrations`). To use another Gemini model, add a `GEMINI_MODEL` secret.
+Google gets the photo, or the spoken words with the first names of the people in the group. On the free tier it may use them to improve its products, and people may review them. Its terms also ask for a paid key when an app is offered to people in the EEA, Switzerland or the UK, and for users to be 18 or older. The app says so on both screens, and doesn't keep photos or recordings. Each person can use the two 60 times a day, and everyone together 400 (`supabase/migrations`). To use another Gemini model, add a `GEMINI_MODEL` secret.
 
 ### 2. Website (GitHub Pages)
 
@@ -63,7 +63,7 @@ Every later push to `main` runs the tests and updates the site. Database changes
 
 ## Run it locally
 
-Needs Node 22+ and Docker, and [Deno](https://deno.com) for scanning receipts. Without a key, a stand-in always "reads" the same receipt. To try the real reader, put `GEMINI_API_KEY=` and your key in `supabase/functions/.env`, which git ignores.
+Needs Node 22+ and Docker, and [Deno](https://deno.com) for voice and receipts. Without a key, a stand-in with fixed answers takes Google's place (`dev/fake-gemini.mjs`). To try the real reader, put `GEMINI_API_KEY=` and your key in `supabase/functions/.env`, which git ignores. `npm run test:db` needs the stand-in: start the backend with `STAND_IN=1 npm run db:start`.
 
 ```bash
 npm install
@@ -80,4 +80,4 @@ npm run dev        # http://localhost:5173
 
 ## How it's built
 
-React and TypeScript, built with Vite. Amounts are whole cents everywhere. The browser cannot touch database tables: it calls functions defined in `supabase/migrations`, and each one checks who is asking. Balances are worked out in `src/lib/balances.ts`, spoken sentences in `src/lib/voice.ts`, and receipts in `supabase/functions/read-receipt` and `src/lib/receipt.ts`.
+React and TypeScript, built with Vite. Amounts are whole cents everywhere. The browser cannot touch database tables: it calls functions defined in `supabase/migrations`, and each one checks who is asking. Balances are worked out in `src/lib/balances.ts`, spoken sentences in `supabase/functions/read-speech` and `src/lib/speech.ts` (the simpler reading is in `src/lib/voice.ts`), and receipts in `supabase/functions/read-receipt` and `src/lib/receipt.ts`.

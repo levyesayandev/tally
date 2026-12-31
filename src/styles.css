@@ -168,3 +168,4 @@ dialog { border: 0; padding: 0; margin: auto; width: min(480px, 100vw - 32px); m
 .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--brand); animation: spin .8s linear infinite; } @keyframes spin { to { rotate: 1turn; } }
 .modal p.center { text-align: center; }
 .item-card .row { gap: 8px; } .item-card .short { width: 84px !important; padding-inline: 10px; } .item-card .icon-btn { margin-right: -8px; } .notice.row:not(.warn) { flex-wrap: wrap; gap: 0 12px; }
+.capture-hint { margin: 8px 2px 0; } .mic:disabled { opacity: .5; }

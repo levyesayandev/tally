@@ -7,9 +7,9 @@ import { groupBy } from '../lib/groupBy'
 import { allocate, format, parseMoney, toInput } from '../lib/money'
 import { convert } from '../lib/rates'
 import { portions, receiptSum, separate, type Extra, type Receipt } from '../lib/receipt'
+import type { Understood } from '../lib/speech'
 import { computeSplit } from '../lib/split'
 import type { Expense, Id, Item, SplitType } from '../lib/types'
-import type { Spoken } from '../lib/voice'
 import { useApp } from '../store'
 import { ScanButton, VoiceButton } from '../ui/Capture'
 import { Avatar, CategoryTile, CurrencySelect, Empty, Field, Modal, Page, useFeedback } from '../ui/ui'
@@ -68,6 +68,7 @@ export function ExpenseForm({ old }: { old?: Expense }) {
   const [extras, setExtras] = useState<Extra[] | null>(null) // set once a receipt has been read
   const [unsure, setUnsure] = useState('')
 
+  const chosen = Boolean(groupId) || withFriends.length > 0 // speaking and scanning need to know who is in it
   const amount = parseMoney(amountText, currency) ?? 0
   const activePayer = payer === 'many' || people.includes(payer) ? payer : me.id
   const split = computeSplit(type, amount, currency, people, { values, items, out })
@@ -81,7 +82,7 @@ export function ExpenseForm({ old }: { old?: Expense }) {
     if (!payerError && left) payerError = `Payers: ${format(Math.abs(left), currency)} ${left > 0 ? 'missing' : 'too much'}`
   } else if (amount) paid[activePayer] = amount
 
-  const problem = !description.trim() ? 'Add a description.' : amount <= 0 ? 'Enter an amount.' : !groupId && !withFriends.length ? 'Choose a group or a friend.' : payerError || split.error || ''
+  const problem = !description.trim() ? 'Add a description.' : amount <= 0 ? 'Enter an amount.' : !chosen ? 'Choose a group or a friend.' : payerError || split.error || ''
 
   // One-tap choices for the most common case: two people.
   const other = people.length === 2 ? people.find(p => p !== me.id) : undefined
@@ -111,22 +112,16 @@ export function ExpenseForm({ old }: { old?: Expense }) {
     if (t === 'items') setItems([{ name: '', amount: '', people }])
   }
 
-  function fromVoice(s: Spoken) {
-    const g = group(s.group ?? groupId), named = [...new Set([...s.people, ...[s.payer, s.full].filter((p): p is Id => Boolean(p) && p !== me.id)])]
-    // Someone from outside the group was named: then it isn't this group's expense, unless the group was named too.
-    const target = g && (s.group || named.every(p => g.members.includes(p))) ? g : undefined, members = target?.members ?? [me.id, ...named]
-    setGroupId(target?.id ?? null)
-    if (!target && named.length) setWithFriends(named)
-    const missing = named.filter(p => !members.includes(p))
-    setUnsure([s.unclear.length ? `I’m not sure who “${s.unclear.join('” and “')}” is. Choose them below.` : '', missing.length ? `${missing.map(name).join(' and ')} isn’t in ${target!.name}.` : '', s.amount ? '' : 'I didn’t catch the amount.'].filter(Boolean).join(' '))
-    setCurrency(s.currency ?? target?.currency ?? (groupId && !target ? me.currency : currency)); setOriginal(null)
-    if (s.amount) setAmountText(s.amount)
-    if (s.description) { setDescription(s.description); setCat(null) }
-    if (s.date) setDate(s.date)
-    setPayer(s.payer && members.includes(s.payer) ? s.payer : me.id)
-    setType('equal'); setValues({}); setExtras(null)
-    const sharing = s.full ? [s.full] : s.people.length ? [me.id, ...named] : members
-    setOut(members.filter(p => !sharing.includes(p)))
+  function fromVoice(u: Understood, simple: boolean) {
+    setUnsure([simple ? 'The AI couldn’t be reached, so this is a simpler reading. Check who shares it and how much.' : '', u.unclear.length ? `I’m not sure who “${u.unclear.join('” and “')}” is. Choose them below.` : '', u.amount ? '' : 'I didn’t catch the amount.'].filter(Boolean).join(' '))
+    if (u.currency) setCurrency(u.currency)
+    if (u.amount) setAmountText(u.amount)
+    if (u.description) { setDescription(u.description); setCat(null) }
+    if (u.date) setDate(u.date)
+    setOriginal(null); setPayer(u.payer ?? me.id); setPaidText(u.paid)
+    setType(u.type); setValues(u.values); setOut(u.out); setExtras(null)
+    if (u.type === 'items') setItems(u.items)
+    setOpen(simple || u.type !== 'equal' || u.payer === 'many' || u.out.length > 0 || u.unclear.length > 0) // show what was understood
   }
 
   function fromReceipt(r: Receipt) {
@@ -164,14 +159,15 @@ export function ExpenseForm({ old }: { old?: Expense }) {
   const toggle = (list: Id[], p: Id) => list.includes(p) ? list.filter(x => x !== p) : [...list, p]
 
   return <Page title={old ? 'Edit expense' : 'Add an expense'} back={true}><form onSubmit={submit} className="stack form" noValidate>
-    <div className="capture">{!old && <VoiceButton currency={currency} onFill={fromVoice} />}<ScanButton currency={currency} onRead={fromReceipt} /></div>
-    {unsure && <p className="notice" role="status">{unsure}</p>}
     <Field label="With" id="where"><select id="where" value={groupId ?? ''} onChange={e => {
       const g = e.target.value || null; setGroupId(g); setOut([]); if (type === 'items') setItems(items.map(i => ({ ...i, people: [] }))); else if (type !== 'equal') { setValues({}); setType('equal') }
       if (!old && !amountText) setCurrency(group(g)?.currency ?? me.currency)
     }}><option value="">Friends, outside any group</option>{state.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
     {!groupId && (friends.length ? <div className="chips" role="group" aria-label="Friends">{friends.map(f => <button type="button" key={f.id} className="chip" aria-pressed={withFriends.includes(f.id)} onClick={() => setWithFriends(toggle(withFriends, f.id))}><Avatar person={f} size={24} />{f.name}</button>)}</div>
       : <p className="notice">Add a friend or a group first, so there’s someone to split with.</p>)}
+    <div><div className="capture">{!old && <VoiceButton disabled={!chosen} people={people} groupId={groupId} currency={currency} onFill={fromVoice} />}<ScanButton disabled={!chosen} currency={currency} onRead={fromReceipt} /></div>
+      {!chosen && <p className="muted small capture-hint">Choose a group or a friend first to speak or scan.</p>}</div>
+    {unsure && <p className="notice" role="status">{unsure}</p>}
 
     <div className="amount-card card">
       <div><input aria-label="Amount" className="money" autoFocus={!old} inputMode="decimal" autoComplete="off" placeholder="0.00" value={amountText} onChange={e => { setAmountText(e.target.value); setOriginal(null) }} onBlur={() => { if (amount && /\d\s*[+-]/.test(amountText)) setAmountText(toInput(amount, currency)) }} />

@@ -207,7 +207,7 @@ test('deleting an account keeps the shared history for others', async () => {
 
 // A tiny JPEG start. The stand-in for Gemini looks for a word at the end of it.
 const photo = (word = '') => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70]), Buffer.from(word)]).toString('base64')
-const scan = async (c, body) => { const { data, error } = await c.functions.invoke('read-receipt', { body }); return error ? [error.context.status, (await error.context.json()).error] : [200, data] }
+const scan = async (c, body, fn = 'read-receipt') => { const { data, error } = await c.functions.invoke(fn, { body }); return error ? [error.context.status, (await error.context.json()).error] : [200, data] }
 
 test('receipts: read for signed-in people only, with clear errors', async () => {
   const a = await user('Ann')
@@ -222,10 +222,24 @@ test('receipts: read for signed-in people only, with clear errors', async () => 
   assert.equal(forged.status, 401)
 })
 
-test('receipts: a daily limit for each person', async () => {
+test('receipts: still read when Google refuses the answer format', async () => {
+  const a = await user('Ann'), [status, data] = await scan(a.c, { image: photo('STATES') })
+  assert.equal(status, 200); assert.equal(data.items.length, 5)
+})
+
+test('speech: understood for signed-in people only, with clear errors', async () => {
+  const a = await user('Ann'), said = { text: 'Amounts for each', people: ['Ann', 'Ben', 'Cara'], currency: 'EUR', today: '2026-12-31' }, say = (body, c = a.c) => scan(c, body, 'read-speech')
+  const [status, data] = await say(said)
+  assert.equal(status, 200); assert.equal(data.split, 'amounts'); assert.equal(data.shares.length, 3)
+  assert.equal((await say(said, client()))[0], 401)
+  for (const [body, want] of [[{ ...said, text: ' ' }, 400], [{ ...said, text: 'x'.repeat(1001) }, 400], [{ ...said, people: [] }, 400], [{ ...said, people: ['Ann', 7] }, 400], [{ ...said, today: 'soon' }, 400], [{ ...said, text: 'x'.repeat(21_000) }, 413], [{ ...said, text: 'Unknown words' }, 429]])
+    assert.equal((await say(body))[0], want)
+})
+
+test('receipts and speech: a daily limit for each person', async () => {
   const [a, b] = await Promise.all([user('Ann'), user('Bob')])
-  const tries = await Promise.all(Array.from({ length: 27 }, () => a.c.rpc('use_receipt_read')))
-  assert.equal(tries.filter(t => t.error).length, 2); assert.match(tries.find(t => t.error).error.message, /a lot of receipts today/)
+  const tries = await Promise.all(Array.from({ length: 62 }, () => a.c.rpc('use_receipt_read')))
+  assert.equal(tries.filter(t => t.error).length, 2); assert.match(tries.find(t => t.error).error.message, /a lot today/)
   assert.deepEqual((await scan(a.c, { image: photo() }))[0], 429)
   assert.equal((await b.c.rpc('use_receipt_read')).error, null)
 })
